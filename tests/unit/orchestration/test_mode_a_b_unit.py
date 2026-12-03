@@ -152,11 +152,44 @@ class TestDeriveStrategyFromProfile:
         result = self._derive(df, ["skew1", "norm1"])
         assert result["imputation_numeric"] == "median"
 
-    def test_nan_skewness_column_gives_median_standard(self):
-        """Tüm değerler aynıysa skewness NaN → imputer=median, scaler=standard."""
-        df = pd.DataFrame({"const": [5.0] * 20, "normal": np.random.default_rng(0).normal(size=20)})
+    def test_constant_column_gives_median_standard(self):
+        """
+        Sabit sütun (sıfır varyans) için imputer=median, scaler=standard seçilmeli.
+
+        pandas sürümüne bağlı olarak sabit sütunun skew() değeri
+        NaN (eski) veya 0.0 (yeni) olabilir.  Her iki durumda da
+        select_preprocessing_strategy "median"/"standard" üretmeli.
+        """
+        rng = np.random.default_rng(0)
+        df = pd.DataFrame({
+            "const":  [5.0] * 20,
+            "normal": rng.normal(size=20),
+        })
         result = self._derive(df, ["const", "normal"])
-        assert result["imputation_numeric"] in ("median",)
+        assert result["imputation_numeric"] == "median", (
+            "Sabit sütun içeren veri setinde imputation 'median' bekleniyor"
+        )
+
+    # Mevcut test adı korunuyor (eski adla çağrılabilmesi için)
+    test_nan_skewness_column_gives_median_standard = test_constant_column_gives_median_standard
+
+    def test_all_nan_column_gives_median_standard(self):
+        """Tümü NaN olan sütun için imputer=median, scaler=standard seçilmeli."""
+        rng = np.random.default_rng(1)
+        df = pd.DataFrame({
+            "all_nan": [float("nan")] * 20,
+            "normal":  rng.normal(size=20),
+        })
+        result = self._derive(df, ["all_nan", "normal"])
+        assert result["imputation_numeric"] == "median"
+
+    def test_single_unique_non_nan_column_gives_median_standard(self):
+        """Tek değer (NaN hariç) içeren sütun sabit kabul edilmeli."""
+        rng = np.random.default_rng(2)
+        col = [3.0] * 15 + [float("nan")] * 5
+        df = pd.DataFrame({"near_const": col, "normal": rng.normal(size=20)})
+        result = self._derive(df, ["near_const", "normal"])
+        assert result["imputation_numeric"] == "median"
 
     def test_returned_strategy_is_valid(self):
         df = _skewed_df()
