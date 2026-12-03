@@ -263,3 +263,9 @@ screenshots/
 .env.save
 .env.backup
 .env.bak
+
+# Local AI development tools
+/frontend/.claude/
+/frontend/.junie/
+/frontend/.mcp.json
+/frontend/AGENTS.md

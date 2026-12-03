@@ -1,0 +1,43 @@
+*.log
+.DS_Store
+# Ortam değişkenleri — .env.example commit edilebilir, .env edilemez
+.env
+.env.backup
+.env.production
+.env.local
+.env.*.local
+.phpactor.json
+.phpunit.result.cache
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.phpunit.cache
+/.vscode
+/.zed
+/auth.json
+/node_modules
+/public/build
+/public/fonts-manifest.dev.json
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+# Laravel framework cache ve oturum dosyaları
+/storage/framework/cache/
+/storage/framework/sessions/
+/storage/framework/testing/
+/storage/framework/views/
+# Kullanıcı tarafından yüklenen dosyalar
+/storage/app/uploads/
+/storage/app/datasets/
+# SQLite (Laravel kendi DB'si)
+/database/database.sqlite
+/database/*.sqlite
+/database/*.sqlite3
+/vendor
+_ide_helper.php
+Homestead.json
+Homestead.yaml
+Thumbs.db
+boost.json
