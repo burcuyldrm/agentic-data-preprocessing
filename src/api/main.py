@@ -5,10 +5,35 @@ FastAPI uygulama giriş noktası.
   uvicorn src.api.main:app --reload
 """
 
-from fastapi import FastAPI
+import logging
+import os
 
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+import src.config as config
 from src.api.routers import auth as auth_router
 from src.api.routers import analysis as analysis_router
+from src.api.routers import runs as runs_router
+from src.api.routers import datasets as datasets_router
+from src.api.routers import memory_router
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    # Başlangıçta yarıda kalan işleri 'interrupted' olarak işaretle (BE-02)
+    try:
+        from src.api.routers.analysis import mark_interrupted_jobs
+        n = mark_interrupted_jobs(config.DB_PATH)
+        if n:
+            logger.warning("Başlatma: %d yarım kalmış iş 'interrupted' olarak işaretlendi.", n)
+    except Exception as exc:
+        logger.error("Başlangıç iş işaretleme hatası (kritik değil): %s", exc)
+    yield
+
 
 app = FastAPI(
     title="Agentic Data Preprocessing API",
@@ -17,7 +42,29 @@ app = FastAPI(
         "Deneyim Belleği ve Özdenetim Mekanizmalarına Sahip"
     ),
     version="0.1.0",
+    lifespan=lifespan,
+)
+
+# CORS — Mimari notu: Laravel backend PHP üzerinden sunucu taraflı proxy yapıyor;
+# tarayıcı FastAPI'ye doğrudan bağlanmıyor. Bu CORS yapılandırması yalnızca
+# direkt API erişimine (Swagger UI, geliştirme araçları) izin vermek içindir.
+# Üretimde CORS_ORIGINS ortam değişkeniyle kısıtlanmalıdır.
+_raw_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:8081,http://127.0.0.1:8081",
+)
+_cors_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth_router.router)
 app.include_router(analysis_router.router)
+app.include_router(runs_router.router)        # BE-01: analiz geçmişi
+app.include_router(datasets_router.router)    # veri seti meta verisi
+app.include_router(memory_router.router)      # deneyim belleği
