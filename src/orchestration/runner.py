@@ -382,14 +382,15 @@ class Orchestrator:
     # ----------------------------------------------------------------
 
     def _run_feedback_loop(self, ctx: _RunContext) -> None:
-        attempts:            list[AttemptRecord] = []
-        tried_signatures:    set[str]            = set()
-        best_score:          Optional[float]     = None
-        best_strategy:       Optional[dict]      = None
-        best_strategy_id:    Optional[int]       = None
-        best_primary_metric: Optional[str]       = None
-        consecutive_fails:   int                 = 0
-        termination_reason:  str                 = "max_attempts_reached"
+        attempts:              list[AttemptRecord] = []
+        tried_signatures:      set[str]            = set()
+        best_score:            Optional[float]     = None
+        best_strategy:         Optional[dict]      = None
+        best_strategy_id:      Optional[int]       = None
+        best_primary_metric:   Optional[str]       = None
+        consecutive_fails:     int                 = 0   # istisna/geçersiz hatalar
+        consecutive_no_improve: int                = 0   # FR-07: iyileşmeyen başarılı denemeler
+        termination_reason:    str                 = "max_attempts_reached"
 
         mem_iter = iter(ctx.memory_strategies)
 
@@ -464,11 +465,40 @@ class Orchestrator:
                 )
                 consecutive_fails = 0
 
+                # FR-07: Başarılı değerlendirme — iyileşme kontrolü
                 if best_score is None or _is_better(cv_score, best_score, ctx.task_type):
-                    best_score          = cv_score
-                    best_strategy       = strategy
-                    best_strategy_id    = strategy_id
-                    best_primary_metric = pmetric
+                    best_score           = cv_score
+                    best_strategy        = strategy
+                    best_strategy_id     = strategy_id
+                    best_primary_metric  = pmetric
+                    consecutive_no_improve = 0
+                else:
+                    # Eşit veya daha kötü skor → iyileşme sayılmaz
+                    consecutive_no_improve += 1
+                    if consecutive_no_improve >= ctx.cfg.max_consecutive_failures:
+                        logger.info(
+                            "%d ardışık iyileşmeyen deneme; erken durdurma (attempt %d).",
+                            consecutive_no_improve, attempt_num,
+                        )
+                        attempts.append(record)
+                        update_analysis_run(ctx.conn, ctx.run_id, "running", attempt_count=attempt_num)
+                        safe_record_attempt(
+                            ctx.conn, ctx.run_id, strategy_id, ctx.profile_hash, ctx.task_type,
+                            {
+                                "attempt_number":      attempt_num,
+                                "model_type":          cv_result.get("model_type", "logistic_regression"),
+                                "primary_metric_name": pmetric,
+                                "cv_primary_score":    cv_score,
+                                "cv_secondary_score":  cv_result.get("cv_secondary_score"),
+                                "cv_scores_detail":    cv_result.get("cv_scores_detail"),
+                                "duration_seconds":    duration,
+                                "llm_call_count":      attempt_provider_delta,
+                                "status":              "success",
+                            },
+                            dataset_id=ctx.dataset_id,
+                        )
+                        termination_reason = "early_stopping"
+                        break
 
                 safe_record_attempt(
                     ctx.conn, ctx.run_id, strategy_id, ctx.profile_hash, ctx.task_type,
@@ -503,6 +533,7 @@ class Orchestrator:
                     error_message      = str(exc),
                 )
                 consecutive_fails += 1
+                # Çalışma hatası iyileşme sayacını sıfırlamaz
                 safe_record_attempt(
                     ctx.conn, ctx.run_id, strategy_id, ctx.profile_hash, ctx.task_type,
                     {

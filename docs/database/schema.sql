@@ -297,6 +297,34 @@ CREATE INDEX IF NOT EXISTS idx_reports_run ON analysis_reports (analysis_run_id)
 --       Benzer profil için strateji önerisinde hızlı sorgulama
 --       sağlar.
 -- =============================================================
+-- =============================================================
+-- TABLO: async_jobs
+-- Amaç: Asenkron analiz işlerinin kalıcı kaydı (BE-02).
+--       Sunucu yeniden başlatıldığında iş kayıtları korunur.
+--       Sahiplik (user_id) üzerinden yetki kontrolü yapılır.
+-- =============================================================
+CREATE TABLE IF NOT EXISTS async_jobs (
+    job_id          TEXT    PRIMARY KEY,
+    user_id         INTEGER NOT NULL REFERENCES users (id),
+    run_id          INTEGER REFERENCES analysis_runs (id),
+    status          TEXT    NOT NULL DEFAULT 'running'
+                            CHECK (status IN ('running', 'completed', 'failed', 'interrupted')),
+    current_stage   TEXT,
+    error_message   TEXT,
+    termination_reason TEXT,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    started_at      TEXT,
+    completed_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_async_jobs_user   ON async_jobs (user_id);
+CREATE INDEX IF NOT EXISTS idx_async_jobs_status ON async_jobs (status);
+CREATE INDEX IF NOT EXISTS idx_async_jobs_run    ON async_jobs (run_id);
+
+
+-- =============================================================
+-- VIEW: v_strategy_performance
+-- =============================================================
 CREATE VIEW IF NOT EXISTS v_strategy_performance AS
 SELECT
     em.id                    AS memory_id,

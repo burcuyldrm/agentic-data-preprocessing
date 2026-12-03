@@ -218,3 +218,54 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# =============================================================
+# ADI Platform — Proje özel ignore kuralları
+# =============================================================
+
+# Ortam değişkenleri (asla commit edilmemeli)
+.env
+.env.local
+.env.*.local
+
+# SQLite veritabanları (her isimde)
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
+agentic_preprocessing.db
+
+# Proje araçları ve geçici scriptler
+CLAUDE.md
+create_project_issues.py
+
+# macOS meta dosyaları
+.DS_Store
+**/.DS_Store
+
+# Belge ve medya dosyaları (büyük binary)
+project-proposal.docx
+docs/ui-ux/screenshots.zip
+
+# Yüklenen kullanıcı veri setleri
+uploads/
+data/uploads/
+
+# Geçici QA ve screenshot dosyaları
+screenshots/
+*.png.tmp
+
+
+# Environment backup files
+.env.save
+.env.backup
+.env.bak
+
+# Local AI development tools
+/frontend/.claude/
+/frontend/.junie/
+/frontend/.mcp.json
+/frontend/AGENTS.md

@@ -18,18 +18,43 @@ _SYSTEM_USER_EMAIL = "system@local"
 
 def _run_migrations(conn: sqlite3.Connection) -> None:
     """
-    Mevcut veritabanına AI-03 sütunlarını ekler (backward compat).
+    Mevcut veritabanına gerekli sütunları ekler (backward compat).
     PRAGMA table_info ile varlık kontrolü yapar; yoksa ALTER TABLE uygular.
     """
-    migrations = [
+    column_migrations = [
+        # AI-03: LLM bütçe sütunları
         ("analysis_runs",    "max_llm_calls",        "INTEGER NOT NULL DEFAULT 15"),
         ("analysis_reports", "total_provider_calls", "INTEGER NOT NULL DEFAULT 0"),
         ("analysis_reports", "termination_reason",   "TEXT"),
     ]
-    for table, column, definition in migrations:
+    for table, column, definition in column_migrations:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    # BE-02: async_jobs tablosu — schema.sql'de CREATE IF NOT EXISTS ile yönetilir.
+    # Eski veritabanları için tablo yoksa elle oluştur.
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "async_jobs" not in tables:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS async_jobs (
+                job_id          TEXT    PRIMARY KEY,
+                user_id         INTEGER NOT NULL REFERENCES users (id),
+                run_id          INTEGER REFERENCES analysis_runs (id),
+                status          TEXT    NOT NULL DEFAULT 'running'
+                                CHECK (status IN ('running','completed','failed','interrupted')),
+                current_stage   TEXT,
+                error_message   TEXT,
+                termination_reason TEXT,
+                created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+                started_at      TEXT,
+                completed_at    TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_user   ON async_jobs (user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_status ON async_jobs (status)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_run    ON async_jobs (run_id)")
+
     conn.commit()
 
 

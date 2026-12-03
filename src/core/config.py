@@ -3,15 +3,25 @@ Ortam değişkenlerinden uygulama ayarlarını yükler.
 Değerler .env dosyasından okunur; dosya yoksa os ortam değişkenleri kullanılır.
 """
 
+import logging
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 DB_PATH: str = os.getenv("DB_PATH", "agentic_preprocessing.db")
 
-# Üretimde mutlaka güçlü rastgele bir değerle değiştirilmeli.
-SECRET_KEY: str = os.getenv("SECRET_KEY", "CHANGE_ME_before_production")
+_SECRET_KEY_DEFAULT = "CHANGE_ME_before_production"
+SECRET_KEY: str = os.getenv("SECRET_KEY", _SECRET_KEY_DEFAULT)
+
+if SECRET_KEY == _SECRET_KEY_DEFAULT:
+    logger.warning(
+        "SECRET_KEY ortam değişkeni ayarlanmamış veya varsayılan değer kullanılıyor. "
+        "Üretim ortamında güçlü rastgele bir değer kullanın: "
+        "python -c \"import secrets; print(secrets.token_hex(32))\""
+    )
 
 ALGORITHM: str = "HS256"
 
