@@ -4,8 +4,8 @@ import os
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-pytest-only")
 os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 
-# LLM sağlayıcı her zaman stub olarak başlar; src/core/config.py'deki load_dotenv()
-# conftest'ten sonra çalışır ve var olan değerleri ezmez (override=False varsayılan).
-# Bu sayede .env'de LLM_PROVIDER=gemini olsa bile testler stub kullanır.
-# Gerçek Gemini entegrasyon testi için ayrı smoke script kullanılır.
-os.environ.setdefault("LLM_PROVIDER", "stub")
+# LLM sağlayıcısını stub olarak zorla — .env'de gemini/openai tanımlı olsa bile
+# otomatik test süiti gerçek API çağrısı yapmamalıdır (AI-03 bütçe tükenmesi riski).
+# os.environ["LLM_PROVIDER"] yerine hard-assign: setdefault, shell'de set edilmiş
+# ortam değişkenlerini geçmez; burada zorunlu güvence istiyoruz.
+os.environ["LLM_PROVIDER"] = "stub"

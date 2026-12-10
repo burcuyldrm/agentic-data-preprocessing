@@ -269,3 +269,6 @@ screenshots/
 /frontend/.junie/
 /frontend/.mcp.json
 /frontend/AGENTS.md
+
+# Research Agent downloaded datasets
+/data/research/
