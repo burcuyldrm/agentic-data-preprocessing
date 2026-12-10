@@ -39,4 +39,18 @@ return [
         'base_url' => env('API_BASE_URL', 'http://localhost:8000'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Dev Auto-Login (local development only)
+    |--------------------------------------------------------------------------
+    | When DEV_AUTO_LOGIN=true AND APP_ENV=local, the application automatically
+    | registers (if needed) and logs in the dev test account, bypassing the
+    | manual login form. NEVER enable this in production.
+    */
+    'dev_auto_login' => [
+        'enabled'  => env('DEV_AUTO_LOGIN', false),
+        'email'    => env('DEV_AUTO_LOGIN_EMAIL', 'dev@adi-dev.dev'),
+        'password' => env('DEV_AUTO_LOGIN_PASSWORD', 'DevLocal1234!'),
+    ],
+
 ];
