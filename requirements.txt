@@ -23,3 +23,6 @@ pydantic[email]==2.14.3
 
 # LLM sağlayıcı
 openai==3.59.0
+
+# Gemini sağlayıcı (google-genai >= 1.0.0 gerektirir)
+google-genai>=1.0.0
