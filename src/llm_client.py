@@ -2,6 +2,7 @@
 FR-07 — LLM strateji öneri arayüzü.
 
 OpenAI-uyumlu sağlayıcı adaptörü ve ortam değişkeni yapılandırması.
+Araştırma ajanı için doğal dil niyet çıkarma (extract_research_intent) eklendi.
 
 Varsayılan çalışma modu stub kalır (LLM_PROVIDER ayarlanmadıkça).
 """
@@ -95,6 +96,16 @@ class LLMClient(ABC):
         """Çağrı bütçesi tükendiğinde True; stub için her zaman False."""
         return False
 
+    def extract_research_intent(self, query: str) -> Optional[dict]:
+        """
+        Doğal dil araştırma sorgusundan yapılandırılmış niyet parametreleri çıkarır.
+
+        Returns:
+            task_type, keywords, domain, row/feature sınırları içeren dict veya None.
+            Stub ve varsayılan uygulama None döndürür; GeminiLLMClient gerçek çağrı yapar.
+        """
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Deterministik stub — gerçek LLM YOK
@@ -174,6 +185,41 @@ class StubLLMClient(LLMClient):
                 return dict(candidate)
         return None
 
+    def extract_research_intent(self, query: str) -> Optional[dict]:
+        """Sorgudan görev türü ve anahtar kelimeleri çıkarır (API çağrısı yapmaz)."""
+        q = query.lower()
+        regression_signals = (
+            "price", "predict", "regress", "cost", "value", "amount",
+            "salary", "wage", "income", "house", "housing", "stock",
+        )
+        task_type = "regression" if any(w in q for w in regression_signals) else "classification"
+
+        _stopwords = frozenset({
+            "find", "suitable", "tabular", "dataset", "data", "for",
+            "the", "that", "with", "and", "based", "using", "from",
+            "into", "about", "some", "this", "these", "good", "best",
+            "real", "open", "source", "need", "want", "looking",
+            "classification", "regression", "prediction", "predicting",
+            "task", "machine", "learning", "model", "analysis",
+        })
+        words = [
+            w for w in q.replace(",", " ").replace(".", " ").split()
+            if len(w) > 3 and w not in _stopwords
+        ][:5]
+        if not words:
+            words = [w for w in q.split() if len(w) > 2][:3]
+
+        return {
+            "task_type":          task_type,
+            "keywords":           words or [query[:20]],
+            "domain":             None,
+            "row_count_min":      None,
+            "row_count_max":      None,
+            "feature_count_min":  None,
+            "feature_count_max":  None,
+            "target_description": None,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Yapılandırma
@@ -220,9 +266,9 @@ class LLMConfig:
         raw_fallback     = os.environ.get("LLM_FALLBACK_ENABLED", "false").lower().strip()
         fallback_enabled = raw_fallback in ("1", "true", "yes")
 
-        if provider == "openai" and not api_key:
+        if provider in ("openai", "gemini") and not api_key:
             raise LLMConfigurationError(
-                "LLM_PROVIDER=openai seçildi ancak LLM_API_KEY ayarlanmadı."
+                f"LLM_PROVIDER={provider} seçildi ancak LLM_API_KEY ayarlanmadı."
             )
 
         return cls(
@@ -503,6 +549,308 @@ class OpenAILLMClient(LLMClient):
 
 
 # ---------------------------------------------------------------------------
+# Google Gemini istemcisi
+# ---------------------------------------------------------------------------
+
+_GEMINI_DEFAULT_MODEL = "models/gemini-3.5-flash"
+
+_RESEARCH_INTENT_SYSTEM_PROMPT = (
+    "You are a dataset discovery expert.\n"
+    "Given a natural language research request, extract structured search parameters.\n"
+    "Reply with ONLY valid JSON matching this exact schema:\n"
+    "{\n"
+    '  "task_type": "classification" | "regression",\n'
+    '  "keywords": ["keyword1", "keyword2"],\n'
+    '  "domain": "medical" | "finance" | "environmental" | "social" | "engineering" | "other" | null,\n'
+    '  "row_count_min": integer | null,\n'
+    '  "row_count_max": integer | null,\n'
+    '  "feature_count_min": integer | null,\n'
+    '  "feature_count_max": integer | null,\n'
+    '  "target_description": string | null\n'
+    "}\n"
+    "keywords: 2-5 most relevant search terms (single words or compound).\n"
+    "task_type: predict categories/labels=classification; predict numbers/amounts=regression.\n"
+    "No explanation. No markdown. JSON only."
+)
+
+
+class GeminiLLMClient(LLMClient):
+    """
+    Google Gemini sağlayıcı adaptörü (google-genai SDK).
+
+    - HttpRetryOptions(attempts=1) ile SDK otomatik tekrar denemesi devre dışı.
+    - HttpOptions.timeout milisaniye cinsinden (int(seconds * 1000)).
+    - Üstel geri çekilmeli uygulama seviyesi yeniden deneme (zaman aşımı, hız limiti, sunucu hatası).
+    - Kimlik doğrulama hataları yeniden denenMEZ (401 / 403).
+    - Fallback: tükenince StubLLMClient'e düşme (isteğe bağlı).
+    - AI-03: thread-local oturum bütçesi; begin_session(budget) ile başlatılır.
+    - extract_research_intent(): doğal dil sorgusundan yapılandırılmış niyet çıkarır.
+    """
+
+    def __init__(self, config: LLMConfig) -> None:
+        try:
+            import google.genai as _genai
+            import google.genai.errors as _genai_errors
+            import google.genai.types as _genai_types
+        except ImportError as exc:
+            raise LLMConfigurationError(
+                "google-genai paketi bulunamadı. `pip install google-genai` çalıştırın."
+            ) from exc
+
+        self._config   = config
+        self._genai    = _genai
+        self._errors   = _genai_errors
+        self._types    = _genai_types
+        self._fallback = StubLLMClient() if config.fallback_enabled else None
+
+        # LLM_MODEL ayarlanmamışsa OpenAI varsayılanı gelir; Gemini için kendi varsayılanını kullan
+        self._model = (
+            config.model
+            if config.model and config.model != "gpt-4o-mini"
+            else _GEMINI_DEFAULT_MODEL
+        )
+
+        # HttpOptions.timeout is in milliseconds.
+        # HttpRetryOptions(attempts=1) explicitly disables SDK-level automatic
+        # retries — without this, an HttpRetryOptions() with no arguments would
+        # trigger up to _RETRY_ATTEMPTS=5 silent retries on 408/429/5xx, each
+        # consuming a real network request that bypasses the AI-03 budget counter.
+        self._client = _genai.Client(
+            api_key=config.api_key,
+            http_options=_genai_types.HttpOptions(
+                timeout=int(config.timeout_seconds * 1000),
+                retry_options=_genai_types.HttpRetryOptions(attempts=1),
+            ),
+        )
+
+        # AI-03: thread-local session state (eş zamanlı çalıştırma güvenliği)
+        self._tls = threading.local()
+
+    def _tls_state(self):
+        tls = self._tls
+        if not hasattr(tls, "calls"):
+            tls.calls       = 0
+            tls.budget      = 15
+            tls.exhausted   = False
+            tls.stub_active = False
+        return tls
+
+    # -- AI-03 oturum yönetimi -------------------------------------------
+
+    def begin_session(self, budget: int) -> None:
+        s             = self._tls_state()
+        s.calls       = 0
+        s.budget      = budget
+        s.exhausted   = False
+        s.stub_active = False
+
+    @property
+    def session_provider_calls(self) -> int:
+        return self._tls_state().calls
+
+    @property
+    def budget_exhausted(self) -> bool:
+        return self._tls_state().exhausted
+
+    @property
+    def fallback_activated(self) -> bool:
+        """True ise stub fallback'e geçilmiştir."""
+        return self._tls_state().stub_active
+
+    def _call_api(self, system_prompt: str, user_prompt: str) -> Optional[str]:
+        """
+        Bütçe kontrolü yaparak tek bir Gemini API çağrısı yapar (yeniden deneme yok).
+
+        extract_research_intent() tarafından kullanılır.
+        Bütçe tükenirse None döner ve exhausted bayrağını ayarlar.
+        429 veya 5xx hatalarında None döner; 4xx auth hataları LLMConfigurationError fırlatır.
+        """
+        s = self._tls_state()
+        if s.calls >= s.budget:
+            s.exhausted = True
+            logger.info(
+                "Gemini çağrı bütçesi tükendi (%d/%d), çağrı engellendi.",
+                s.calls, s.budget,
+            )
+            return None
+
+        s.calls += 1
+        try:
+            response = self._client.models.generate_content(
+                model=self._model,
+                contents=user_prompt,
+                config=self._types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    response_mime_type="application/json",
+                    temperature=0.7,
+                ),
+            )
+            return response.text
+
+        except self._errors.ClientError as exc:
+            code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+            if code in (401, 403):
+                raise LLMConfigurationError(
+                    "Gemini API anahtarı geçersiz veya eksik."
+                ) from exc
+            logger.warning("Gemini istemci hatası (kod=%s): %s", code, type(exc).__name__)
+            return None
+
+        except self._errors.ServerError as exc:
+            logger.warning("Gemini sunucu hatası: %s", type(exc).__name__)
+            return None
+
+        except Exception as exc:
+            logger.warning("Gemini beklenmeyen hata: %s", type(exc).__name__)
+            return None
+
+    def suggest_strategy(
+        self,
+        profile_summary: dict,
+        task_type: str,
+        tried_signatures: set[str],
+        attempt_number: int,
+    ) -> Optional[dict]:
+        s = self._tls_state()
+        if s.stub_active and self._fallback is not None:
+            return self._fallback.suggest_strategy(
+                profile_summary, task_type, tried_signatures, attempt_number
+            )
+
+        prompt    = _build_prompt(profile_summary, task_type, tried_signatures, attempt_number)
+        last_exc: Optional[Exception] = None
+        delay     = 1.0
+
+        for attempt in range(self._config.max_retries + 1):
+            # AI-03: bütçe kontrolü — çağrıdan ÖNCE
+            s = self._tls_state()
+            if s.calls >= s.budget:
+                s.exhausted = True
+                logger.info(
+                    "LLM çağrı bütçesi tükendi (%d/%d), çağrı engellendi.",
+                    s.calls, s.budget,
+                )
+                break
+
+            # Sayacı SDK çağrısından hemen önce artır (AI-03 politikası)
+            s.calls += 1
+
+            try:
+                response = self._client.models.generate_content(
+                    model=self._model,
+                    contents=prompt,
+                    config=self._genai.types.GenerateContentConfig(
+                        system_instruction=_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        temperature=0.7,
+                    ),
+                )
+                raw    = response.text or ""
+                result = _parse_and_validate_strategy(raw)
+                if result is not None:
+                    return result
+                logger.warning("LLM geçersiz strateji döndürdü (deneme %d).", attempt + 1)
+                return None  # geçersiz yanıt yeniden denemeyi hak etmez
+
+            except self._errors.ClientError as exc:
+                code = getattr(exc, "code", 0) or 0
+                if code in (401, 403):
+                    logger.error("LLM kimlik doğrulama hatası. API anahtarını kontrol edin.")
+                    raise LLMConfigurationError(
+                        "LLM API anahtarı geçersiz veya eksik."
+                    ) from exc
+                last_exc    = exc
+                retry_after = _get_retry_after(exc)
+                sleep_secs  = min(retry_after if retry_after else delay, 10.0)
+                logger.warning(
+                    "LLM geçici hata (deneme %d/%d): %s. %.1fs beklenecek.",
+                    attempt + 1,
+                    self._config.max_retries + 1,
+                    type(exc).__name__,
+                    sleep_secs,
+                )
+                if attempt < self._config.max_retries:
+                    if self._tls_state().calls >= self._tls_state().budget:
+                        logger.info("Bütçe tükendi, retry backoff uygulanmıyor.")
+                    else:
+                        time.sleep(sleep_secs)
+                    delay = min(delay * 2, 10.0)
+
+            except self._errors.ServerError as exc:
+                last_exc    = exc
+                retry_after = _get_retry_after(exc)
+                sleep_secs  = min(retry_after if retry_after else delay, 10.0)
+                logger.warning(
+                    "LLM geçici hata (deneme %d/%d): %s. %.1fs beklenecek.",
+                    attempt + 1,
+                    self._config.max_retries + 1,
+                    type(exc).__name__,
+                    sleep_secs,
+                )
+                if attempt < self._config.max_retries:
+                    if self._tls_state().calls >= self._tls_state().budget:
+                        logger.info("Bütçe tükendi, retry backoff uygulanmıyor.")
+                    else:
+                        time.sleep(sleep_secs)
+                    delay = min(delay * 2, 10.0)
+
+            except Exception as exc:
+                logger.error("LLM beklenmeyen hata: %s", type(exc).__name__)
+                last_exc = exc
+                break
+
+        # Döngü sona erdi: bütçe mi tükendi yoksa retry bütçesi mi?
+        if self._tls_state().exhausted:
+            return None  # bütçe nedeniyle — fallback KULLANILMAZ
+
+        logger.warning(
+            "LLM %d denemeden sonra yanıt vermedi: %s",
+            self._config.max_retries + 1,
+            type(last_exc).__name__ if last_exc else "bilinmeyen hata",
+        )
+        if self._fallback is not None:
+            logger.info("Fallback stub istemciye geçiliyor.")
+            self._tls_state().stub_active = True
+            return self._fallback.suggest_strategy(
+                profile_summary, task_type, tried_signatures, attempt_number
+            )
+        return None
+
+    def extract_research_intent(self, query: str) -> Optional[dict]:
+        """
+        Doğal dil araştırma sorgusundan yapılandırılmış niyet çıkarır.
+
+        Bütçe tükenirse None döndürür; arayan StubLLMClient'e düşmelidir.
+        """
+        raw = self._call_api(_RESEARCH_INTENT_SYSTEM_PROMPT, query)
+        if raw is None:
+            return None
+        try:
+            parsed = json.loads(raw.strip())
+        except json.JSONDecodeError:
+            logger.warning("Gemini araştırma niyeti JSON ayrıştırılamadı.")
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        if parsed.get("task_type") not in ("classification", "regression"):
+            logger.warning("Gemini geçersiz task_type döndürdü: %r", parsed.get("task_type"))
+            return None
+        if not isinstance(parsed.get("keywords"), list) or not parsed["keywords"]:
+            logger.warning("Gemini geçersiz keywords döndürdü.")
+            return None
+        return {
+            "task_type":          parsed["task_type"],
+            "keywords":           [str(k) for k in parsed["keywords"][:8]],
+            "domain":             parsed.get("domain"),
+            "row_count_min":      parsed.get("row_count_min"),
+            "row_count_max":      parsed.get("row_count_max"),
+            "feature_count_min":  parsed.get("feature_count_min"),
+            "feature_count_max":  parsed.get("feature_count_max"),
+            "target_description": parsed.get("target_description"),
+        }
+
+
+# ---------------------------------------------------------------------------
 # Fabrika
 # ---------------------------------------------------------------------------
 
@@ -521,7 +869,10 @@ def create_llm_client(config: Optional[LLMConfig] = None) -> LLMClient:
     if config.provider == "openai":
         return OpenAILLMClient(config)
 
+    if config.provider == "gemini":
+        return GeminiLLMClient(config)
+
     raise LLMConfigurationError(
         f"Bilinmeyen LLM sağlayıcısı: {config.provider!r}. "
-        "Desteklenen: 'stub', 'openai'."
+        "Desteklenen: 'stub', 'openai', 'gemini'."
     )

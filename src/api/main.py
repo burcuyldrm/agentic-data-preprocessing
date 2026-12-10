@@ -18,6 +18,7 @@ from src.api.routers import analysis as analysis_router
 from src.api.routers import runs as runs_router
 from src.api.routers import datasets as datasets_router
 from src.api.routers import memory_router
+from src.api.routers import research as research_router
 
 logger = logging.getLogger(__name__)
 
@@ -68,3 +69,4 @@ app.include_router(analysis_router.router)
 app.include_router(runs_router.router)        # BE-01: analiz geçmişi
 app.include_router(datasets_router.router)    # veri seti meta verisi
 app.include_router(memory_router.router)      # deneyim belleği
+app.include_router(research_router.router)    # FR-02/FR-03: araştırma ajanı

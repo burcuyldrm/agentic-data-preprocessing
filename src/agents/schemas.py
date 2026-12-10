@@ -1,0 +1,63 @@
+"""
+Araştırma ajanı Pydantic şemaları.
+
+ResearchIntent  : LLM'den çıkarılan yapılandırılmış arama niyeti.
+DatasetCandidate: OpenML / UCI'dan dönen tek aday veri seti kaydı.
+ResearchResult  : Araştırma çalıştırmasının nihai sonucu.
+"""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class ResearchIntent(BaseModel):
+    """LLM'den çıkarılan yapılandırılmış araştırma niyeti."""
+
+    task_type: Literal["classification", "regression"]
+    keywords: list[str] = Field(min_length=1, max_length=8)
+    domain: Optional[str] = None
+    row_count_min: Optional[int] = Field(default=None, ge=1)
+    row_count_max: Optional[int] = Field(default=None, ge=1)
+    feature_count_min: Optional[int] = Field(default=None, ge=1)
+    feature_count_max: Optional[int] = Field(default=None, ge=1)
+    target_description: Optional[str] = None
+
+
+class DatasetCandidate(BaseModel):
+    """Kaynak deposundan dönen tek veri seti adayı."""
+
+    name: str
+    source: Literal["openml", "uci"]
+    source_id: str
+    description: Optional[str] = None
+    row_count: Optional[int] = None
+    feature_count: Optional[int] = None
+    reported_task_type: Optional[str] = None
+    score: float = 0.0
+    default_target: Optional[str] = None
+
+
+class ResearchResult(BaseModel):
+    """Araştırma ajanının döndürdüğü nihai sonuç."""
+
+    status: Literal["success", "partial", "failed"]
+    dataset_id: Optional[int] = None
+    dataset_name: Optional[str] = None
+    source: Optional[str] = None
+    source_dataset_id: Optional[str] = None
+    file_path: Optional[str] = None
+    row_count: Optional[int] = None
+    column_count: Optional[int] = None
+    suggested_target: Optional[str] = None
+    events: list[str] = Field(default_factory=list)
+    error: Optional[str] = None
+    # FR-02: Keşfedilen tüm adaylar (sıralanmış)
+    all_candidates: list[DatasetCandidate] = Field(default_factory=list)
+    total_candidates_found: Optional[int] = None
+    candidates_shown: Optional[int] = None
+    # Degraded / LLM durum bilgisi
+    llm_provider_used: Optional[str] = None
+    llm_intent_degraded: bool = False
