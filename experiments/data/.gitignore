@@ -1,0 +1,3 @@
+# Veri setleri depoya eklenmez: python -m experiments.download_datasets
+*
+!.gitignore
