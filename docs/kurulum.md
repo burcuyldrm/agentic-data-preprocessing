@@ -17,7 +17,7 @@ Arayüz <http://localhost:8090> adresinde açılır. Gereksinimler, ayarlar, yed
 | Araç | Sürüm | Not |
 |---|---|---|
 | Python | 3.12 | Testlerin ve Docker imajının kullandığı sürüm |
-| PHP | ≥ 8.4.1 |.lock` içindeki paketler 8.4.1 ister |
+| PHP | ≥ 8.4.1 | `composer.json` ve `composer.lock` bu sürümü zorunlu tutar |
 | Composer | 2.x | |
 | Node.js | 20.19+ veya 22.12+ | |
 
