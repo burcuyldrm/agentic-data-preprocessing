@@ -127,7 +127,8 @@ def _target_score(candidate: DatasetCandidate, intent: ResearchIntent) -> float:
     actual   = (candidate.default_target or "").lower().strip()
 
     if not expected:
-        return 0.5   # Beklenti belirtilmemiş: tarafsız
+        # Kaynağın hedef bildirmediği kesinleşmişse aday geriye düşer; aksi halde tarafsız.
+        return 0.1 if not actual and candidate.metadata_status == "fetched" else 0.5
 
     if not actual:
         return 0.4   # Hedef bilinmiyor: hafif olumsuz

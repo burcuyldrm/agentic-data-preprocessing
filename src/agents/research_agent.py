@@ -177,6 +177,8 @@ class ResearchAgent:
         sources: Optional[list[str]] = None,
         search_only: bool = False,
         llm_budget: int = _LLM_BUDGET_RESEARCH,
+        require_target: bool = False,
+        user_target: Optional[str] = None,
     ) -> ResearchResult:
         """
         Araştırma sorgusunu çalıştırır ve bulgu sonucunu döndürür.
@@ -190,6 +192,9 @@ class ResearchAgent:
             search_only: True → indirme/kayıt yapılmaz; sıralı adaylar döner
                          (kullanıcı adayı arayüzden seçer).
             llm_budget:  Paylaşılan iş akışı bütçesinden araştırmaya ayrılan çağrı (≤2).
+            require_target: True → kullanılabilir hedef sütunu olmayan aday atlanır
+                         (analiz kullanıcıya sormadan başlayacaksa).
+            user_target: Kullanıcının seçtiği hedef; adayın kendi hedefinin yerine geçer.
 
         Returns:
             ResearchResult — başarılı olursa dataset_id ve all_candidates içerir.
@@ -410,6 +415,10 @@ class ResearchAgent:
                     **base,
                 ))
 
+        # Otonom akış yalnızca birkaç aday indirir; hedefi bilinenler önce denenir (sıra korunur).
+        if require_target and not user_target:
+            ranked = sorted(ranked, key=lambda c: c.target_status == "unknown")
+
         shown_count = min(len(ranked), _SHOWN_CANDIDATES)
         candidate_summary = ", ".join(
             f"{c.name}[{c.source}](puan={c.score:.2f})"
@@ -440,7 +449,8 @@ class ResearchAgent:
                         "rationale": self._candidate_rationale(candidate)})
             before = len(self._rejected)
             result = self._try_download_and_register(
-                candidate, intent, effective_db, events
+                candidate, intent, effective_db, events,
+                require_target=require_target, user_target=user_target,
             )
             if result is not None:
                 result.all_candidates         = ranked
@@ -469,6 +479,8 @@ class ResearchAgent:
                 if all_download_errors else
                 "Sıralı adayların hiçbiri doğrulamadan geçemedi (konu, hedef, görev türü veya kısıtlar); "
                 "alakasız veri seti kaydedilmedi."
+                + (" Aday listesinden bir veri seti seçip hedef sütunu kendiniz belirleyebilirsiniz."
+                   if require_target else "")
             ),
             **base,
         ))
@@ -835,6 +847,8 @@ class ResearchAgent:
         *,
         semantic_mode: str = "reject",
         check_task_type: bool = True,
+        require_target: bool = False,
+        user_target: Optional[str] = None,
     ) -> Optional[ResearchResult]:
         """
         Tek bir adayı indirir, yapısal+anlamsal doğrular ve kaydeder.
@@ -879,8 +893,13 @@ class ResearchAgent:
                    f"İndirildi: {candidate.name} → {os.path.basename(file_path)} (sha256 {file_hash[:12]}…).",
                    {"name": candidate.name, "file": os.path.basename(file_path), "sha256": file_hash[:16]})
 
+        # Paylaşılan kayda yalnızca kaynağın hedefi yazılır; kullanıcının seçimi kendine özeldir.
+        source_target = suggested_target
+        if user_target:
+            suggested_target = user_target
+
         # Uyumsuz hedef değişken kontrolü (CSV yüklenmeden önce)
-        if suggested_target and intent.incompatible_targets:
+        if suggested_target and not user_target and intent.incompatible_targets:
             target_lower = suggested_target.lower()
             for bad_pattern in intent.incompatible_targets:
                 if bad_pattern.lower() in target_lower:
@@ -932,6 +951,12 @@ class ResearchAgent:
                 return None
             validation["target_task"] = "ok"
         elif not suggested_target or suggested_target not in df.columns:
+            if require_target:
+                reason = (f"hedef sütun '{suggested_target}' veri setinde yok" if suggested_target
+                          else "hedef sütun bilinmiyor")
+                events.append(f"[UYARI] {candidate.name}: {reason}. Sonraki aday deneniyor.")
+                self._reject(candidate, "target_task", reason)
+                return None
             validation["target_task"] = "unknown_target"
 
         # Anlamsal doğrulama: konuyla ilgisi olmayan veri seti reddedilir.
@@ -978,7 +1003,7 @@ class ResearchAgent:
                 already_registered = find_dataset_by_hash(conn, file_hash) is not None
                 dataset_id = register_dataset(
                     conn, candidate, file_path, file_hash, df,
-                    suggested_target=suggested_target,
+                    suggested_target=source_target if user_target else suggested_target,
                     storage_dir=self.storage_dir,
                 )
             finally:
