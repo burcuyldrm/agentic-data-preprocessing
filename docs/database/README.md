@@ -20,7 +20,12 @@ Bu veritabanı, çok ajanlı ön işleme sisteminin kalıcı durumunu saklar. Te
 
 ```
 users (1) ──────────── (N) analysis_runs
-datasets (1) ─────────── (1) dataset_profiles
+datasets (1) ─────────── (0..1) dataset_profiles
+users (N) ────────────── (N) datasets          [dataset_access]
+users (1) ────────────── (N) async_jobs
+async_jobs (1) ───────── (N) workflow_events
+analysis_runs (1) ────── (N) memory_experiences
+analysis_runs (1) ────── (N) memory_retrievals
 datasets (1) ─────────── (N) analysis_runs
 analysis_runs (1) ────── (N) evaluation_attempts
 preprocessing_strategies (1) ── (N) evaluation_attempts
@@ -32,12 +37,17 @@ analysis_runs (1) ────── (0..1) analysis_reports
 |---|---|
 | `users` | Kimlik doğrulaması yapan kullanıcı hesapları |
 | `datasets` | Veri seti meta verisi; içerik dosya sisteminde |
+| `dataset_access` | Yüklenen veri setlerine erişimi olan kullanıcılar ve kendi dosya adları |
 | `dataset_profiles` | Veri seti özellik profili; benzerlik aramasında kullanılır |
 | `analysis_runs` | Her analiz isteğinin kaydı; deney modu ve deneme sınırını içerir |
 | `preprocessing_strategies` | Global strateji kataloğu; tekrarlayan stratejileri önler |
 | `evaluation_attempts` | Her değerlendirme denemesinin ayrıntılı kaydı |
 | `experience_memory` | Farklı veri setlerindeki toplulaştırılmış strateji performansı |
 | `analysis_reports` | Nihai rapor; CV ve test seti sonuçları ayrı ayrı saklanır |
+| `async_jobs` | Arka plan iş akışlarının kalıcı kaydı |
+| `workflow_events` | İş akışı olay günlüğü |
+| `memory_experiences` | Deneme düzeyinde deneyimler; benzerlik tabanlı geri çağırmanın kaynağı |
+| `memory_retrievals` | Mod D bellek sorgularının kaydı |
 
 ---
 
@@ -46,23 +56,29 @@ analysis_runs (1) ────── (0..1) analysis_reports
 Proje öneri formunda açıkça belirtilmiştir. Teknik gerekçeler:
 
 - Sıfır ek konfigürasyon; tek dosya (`agentic_preprocessing.db`)
-- Tek geliştirici ve 10'dan az eş zamanlı bağlantı için yeterli kapasite
-- WAL modu ile okuma/yazma eşzamanlılığı
+- Kısa yazma işlemleri ve en fazla iki eş zamanlı analiz için uygun; 20 kullanıcılı yük ölçümü henüz tamamlanmadı ([yük testi](../yuk-testi-sonuclari.md))
+- Kilitli veritabanında 30 saniyeye kadar bekleme (`busy_timeout`). Uygulama WAL modunu açmaz
 - Üretim ortamına geçişte PostgreSQL ile uyumlu SQL sözdizimi
 
 ---
 
 ## 4. Deneyim Belleğinin Temsili
 
-`experience_memory` tablosu, projenin temel araştırma bileşenidir. Her `(profile_hash, strategy_id, problem_type)` kombinasyonu için tek bir satır tutulur.
+Bellek iki tabloda tutulur:
 
-**Temel mekanizma:**
-1. Yeni bir analiz başlarken, geçerli veri setinin `profile_hash` değeri `dataset_profiles` tablosundan alınır.
-2. `v_strategy_performance` view'u üzerinden aynı veya benzer profile_hash'e sahip geçmiş denemeler sorgulanır.
-3. Python katmanı bu sorguya `last_dataset_id != <geçerli_dataset_id>` filtresini ekleyerek mevcut veri setinin kendi tarihçesinden faydalanmasını önler.
-4. Her deneme sonucunda Python katmanı, `experience_memory` tablosundaki ilgili satırı UPSERT ile günceller.
+| Tablo | Rol |
+|---|---|
+| `memory_experiences` | Her denemenin kaydı. **Mod D geri çağırmasının kaynağıdır** |
+| `experience_memory` | `(profile_hash, strategy_id, problem_type)` başına toplulaştırılmış başarım; `/memory` ekranı ve istatistikleri içindir |
 
-**Benzerlik araması:** `profile_hash` tam eşleşme için kullanılır. Farklı hash'li ama benzer profillere sahip veri setleri için benzerlik skoru Python katmanında hesaplanır; SQL yalnızca ön filtreleme yapar.
+**Mod D'nin çalışması** (`src/experience_memory/retrieval.py`):
+
+1. Eğitim bölümünün profilinden sekiz tanımlayıcılı bir parmak izi çıkarılır.
+2. Aynı görev türü ve protokol sürümündeki deneyimler okunur. Geçerli veri seti hem `dataset_id` hem `dataset_hash` ile dışlanır.
+3. Ağırlıklı benzerliği en az 0,80 olan kayıtlardan en fazla üç strateji alınır.
+4. Sorgu, sonuç ve eşik altındaki en yakın kayıt `memory_retrievals` tablosuna yazılır.
+
+Mod C ve D her denemeyi belleğe yazar, Mod A ve B yazmaz. Test skorları belleğe girmez.
 
 ---
 
@@ -112,6 +128,8 @@ Test seti sonuçları yalnızca `analysis_reports` tablosunda saklanır:
 
 ## 9. Şemanın Çalıştırılması
 
+Uygulama veritabanını ilk bağlantıda kendisi oluşturur ve eksik sütunları ekler (`src/persistence/db.py`). Aşağıdaki komut yalnızca temel şemayı kurar.
+
 ```bash
 # Yeni veritabanı oluştur
 sqlite3 agentic_preprocessing.db < docs/database/schema.sql
@@ -128,8 +146,8 @@ sqlite3 agentic_preprocessing.db ".tables"
 import sqlite3
 
 con = sqlite3.connect("agentic_preprocessing.db")
+con.execute("PRAGMA busy_timeout = 30000")
 con.execute("PRAGMA foreign_keys = ON")
-con.execute("PRAGMA journal_mode = WAL")
 ```
 
 ---
@@ -156,5 +174,5 @@ Mevcut şema birinci sürümü kapsamaktadır. Makul gelecek genişletmeler:
 | `er-diagram.svg` | ER diyagramı görsel çıktısı |
 | `schema.sql` | SQLite şeması (doğrudan çalıştırılabilir) |
 | `data-dictionary.md` | Tüm tablo ve sütunların açıklamaları |
-| `validation-report.md` | 30 testin sonuçları |
+| `validation-report.md` | İlk şemanın (8 tablo, 5 Kasım 2026) 30 test sonucu |
 | `README.md` | Bu dosya — tasarım kararları |

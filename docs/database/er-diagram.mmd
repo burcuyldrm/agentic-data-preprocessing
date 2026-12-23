@@ -18,6 +18,7 @@ erDiagram
         INTEGER file_size_bytes "nullable"
         TEXT download_status "NOT NULL, DEFAULT pending"
         TEXT created_at "NOT NULL"
+        TEXT default_target "nullable"
     }
 
     DATASET_PROFILES {
@@ -53,6 +54,14 @@ erDiagram
         TEXT started_at "NOT NULL"
         TEXT finished_at "nullable"
         TEXT error_message "nullable"
+        INTEGER max_llm_calls "NOT NULL, DEFAULT 15"
+        TEXT job_id "nullable, logical ref"
+        TEXT target_column "nullable"
+        TEXT task_type "nullable"
+        TEXT extended_profile "JSON, nullable"
+        TEXT llm_mode "nullable"
+        TEXT protocol_json "JSON, nullable"
+        TEXT termination_reason "nullable"
     }
 
     PREPROCESSING_STRATEGIES {
@@ -83,6 +92,10 @@ erDiagram
         TEXT status "NOT NULL, DEFAULT running"
         TEXT error_message "nullable"
         TEXT attempted_at "NOT NULL"
+        TEXT decision_source "nullable"
+        TEXT rationale "nullable"
+        TEXT feedback_json "JSON, nullable"
+        TEXT metrics_json "JSON, nullable"
     }
 
     EXPERIENCE_MEMORY {
@@ -113,10 +126,93 @@ erDiagram
         INTEGER total_llm_calls "NOT NULL, DEFAULT 0"
         TEXT selection_rationale "nullable"
         TEXT report_created_at "NOT NULL"
+        INTEGER total_provider_calls "NOT NULL, DEFAULT 0"
+        TEXT termination_reason "nullable"
+    }
+
+    DATASET_ACCESS {
+        INTEGER dataset_id PK, FK "NOT NULL"
+        INTEGER user_id PK, FK "NOT NULL"
+        TEXT display_name "nullable, per-user file name"
+        TEXT created_at "NOT NULL"
+    }
+
+    ASYNC_JOBS {
+        TEXT job_id PK "UUID"
+        INTEGER user_id FK "NOT NULL"
+        INTEGER run_id FK "nullable"
+        TEXT status "NOT NULL, DEFAULT running"
+        TEXT current_stage "nullable"
+        TEXT error_message "nullable"
+        TEXT termination_reason "nullable"
+        TEXT created_at "NOT NULL"
+        TEXT started_at "nullable"
+        TEXT completed_at "nullable"
+        TEXT job_type "NOT NULL, DEFAULT analysis"
+        TEXT current_agent "nullable"
+        TEXT experiment_mode "nullable, A|B|C|D|ALL"
+        INTEGER dataset_id "nullable, logical ref"
+        TEXT request_json "JSON, nullable"
+        TEXT research_json "JSON, nullable"
+        TEXT result_json "JSON, nullable"
+        INTEGER llm_calls_used "NOT NULL, DEFAULT 0"
+        INTEGER attempt_count "NOT NULL, DEFAULT 0"
+        TEXT updated_at "nullable"
+    }
+
+    WORKFLOW_EVENTS {
+        INTEGER id PK
+        TEXT job_id FK "NOT NULL"
+        INTEGER seq "NOT NULL, UNIQUE with job_id"
+        TEXT agent "NOT NULL"
+        TEXT event_type "NOT NULL"
+        TEXT message "nullable"
+        TEXT payload "JSON, nullable"
+        TEXT created_at "NOT NULL"
+    }
+
+    MEMORY_EXPERIENCES {
+        INTEGER id PK
+        INTEGER dataset_id FK "NOT NULL"
+        TEXT dataset_hash "NOT NULL, SHA-256"
+        INTEGER analysis_run_id FK "NOT NULL"
+        INTEGER user_id FK "nullable"
+        TEXT experiment_mode "NOT NULL"
+        TEXT task_type "NOT NULL"
+        TEXT profile_fingerprint "JSON, NOT NULL"
+        TEXT characteristics "JSON, nullable"
+        TEXT strategy_json "JSON, NOT NULL"
+        TEXT strategy_signature "NOT NULL"
+        TEXT decision_source "nullable"
+        TEXT primary_metric "NOT NULL"
+        REAL cv_primary_score "nullable"
+        REAL cv_secondary_score "nullable"
+        REAL baseline_cv_score "nullable"
+        INTEGER attempt_number "NOT NULL"
+        TEXT status "NOT NULL"
+        INTEGER is_best_in_run "NOT NULL, DEFAULT 0"
+        TEXT failure_reason "nullable"
+        TEXT protocol_version "NOT NULL"
+        INTEGER n_cv_splits "nullable"
+        INTEGER random_seed "NOT NULL"
+        INTEGER llm_calls "NOT NULL, DEFAULT 0"
+        REAL duration_seconds "nullable"
+        TEXT created_at "NOT NULL"
+    }
+
+    MEMORY_RETRIEVALS {
+        INTEGER id PK
+        INTEGER analysis_run_id FK "NOT NULL"
+        TEXT job_id "nullable, logical ref"
+        INTEGER hit "NOT NULL, DEFAULT 0"
+        REAL threshold "NOT NULL"
+        INTEGER considered_count "NOT NULL, DEFAULT 0"
+        TEXT result_json "JSON, NOT NULL"
+        TEXT created_at "NOT NULL"
     }
 
     USERS              ||--o{ ANALYSIS_RUNS         : "initiates"
-    DATASETS           ||--||  DATASET_PROFILES     : "has profile"
+    DATASETS           ||--o|  DATASET_PROFILES     : "has profile"
     DATASETS           ||--o{ ANALYSIS_RUNS         : "used in"
     ANALYSIS_RUNS      ||--o{ EVALUATION_ATTEMPTS   : "contains"
     PREPROCESSING_STRATEGIES ||--o{ EVALUATION_ATTEMPTS : "tested in"
@@ -124,3 +220,12 @@ erDiagram
     ANALYSIS_RUNS      ||--o|  ANALYSIS_REPORTS     : "produces"
     DATASETS           |o--o{  EXPERIENCE_MEMORY    : "last seen in"
     ANALYSIS_RUNS      |o--o{  EXPERIENCE_MEMORY    : "last updated from"
+    USERS              ||--o{ DATASET_ACCESS        : "may access"
+    DATASETS           ||--o{ DATASET_ACCESS        : "shared through"
+    USERS              ||--o{ ASYNC_JOBS            : "starts"
+    ANALYSIS_RUNS      |o--o{ ASYNC_JOBS            : "latest run of"
+    ASYNC_JOBS         ||--o{ WORKFLOW_EVENTS       : "logs"
+    DATASETS           ||--o{ MEMORY_EXPERIENCES    : "source of"
+    ANALYSIS_RUNS      ||--o{ MEMORY_EXPERIENCES    : "records"
+    USERS              |o--o{ MEMORY_EXPERIENCES    : "contributes"
+    ANALYSIS_RUNS      ||--o{ MEMORY_RETRIEVALS     : "queries memory"
