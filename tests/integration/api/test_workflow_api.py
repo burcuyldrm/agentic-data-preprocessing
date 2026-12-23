@@ -26,6 +26,7 @@ import src.config as _cfg
 from src.api.dependencies import get_db
 from src.api.main import app
 from src.memory import init_db
+from src.workflow.executor import job_executor
 
 
 @pytest.fixture
@@ -84,7 +85,8 @@ def _start(client, headers, **body) -> dict:
     resp = client.post("/analysis/jobs", headers=headers, json=body)
     assert resp.status_code == 202, resp.text
     job_id = resp.json()["job_id"]
-    # TestClient arka plan görevini yanıt döndükten sonra eşzamanlı çalıştırır.
+    # İş sınırlı yürütücüde ayrı thread'de çalışır; terminal duruma kadar beklenir.
+    assert job_executor.wait_idle(timeout=120), "İş zamanında bitmedi"
     status = client.get(f"/analysis/status/{job_id}?include_events=true", headers=headers).json()
     return status
 
@@ -219,7 +221,7 @@ def test_job_validation_and_duplicate_submit(client):
                        json={"dataset_id": 999, "target": "x"}).status_code == 404
     assert client.post("/analysis/jobs", headers=h,
                        json={"query": "abc def", "dataset_id": 1}).status_code == 422
-    assert client.post("/analysis/jobs", json={"dataset_id": 1}).status_code in (401, 403)
+    assert client.post("/analysis/jobs", json={"dataset_id": 1}).status_code == 401
 
 
 def test_invalid_target_fails_without_run(client):
@@ -254,6 +256,6 @@ def test_system_status_exposes_no_secrets(client, monkeypatch):
     data = resp.json()
     assert data["llm"]["api_key_configured"] is True
     assert data["database"]["status"] == "ok"
-    assert client.get("/system/status").status_code in (401, 403)
+    assert client.get("/system/status").status_code == 401
     assert client.get("/system/health").json()["status"] == "ok"
     assert os.path.sep + "Users" + os.path.sep not in json.dumps(data["database"])

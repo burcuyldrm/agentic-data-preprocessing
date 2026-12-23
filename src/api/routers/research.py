@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -22,11 +23,15 @@ from pydantic import BaseModel
 
 import src.config as config
 from src.agents.research_agent import ResearchAgent
-from src.api.dependencies import get_current_user
+from src.api.dependencies import get_current_user, get_db
+from src.api.licensing import LicenseInfo
+from src.api.params import ResearchConstraints
+from src.datasets.access import grant_dataset_access
 
 logger = logging.getLogger(__name__)
 
 _APPROVED_STORAGE_ROOT = "data/research"
+_AGENT_ERROR = "Araştırma sırasında beklenmeyen bir hata oluştu; ayrıntılar sunucu günlüğüne yazıldı."
 
 
 def _validate_storage_dir(storage_dir: str) -> str:
@@ -64,7 +69,7 @@ router = APIRouter(prefix="/research", tags=["research"])
 class ResearchRequest(BaseModel):
     query: str
     storage_dir: str = "data/research"
-    constraints: Optional[dict] = None
+    constraints: Optional[ResearchConstraints] = None
     sources: Optional[list[Literal["openml", "uci"]]] = None
     llm_mode: Literal["auto", "deterministic"] = "auto"
 
@@ -76,16 +81,16 @@ class RegisterCandidateRequest(BaseModel):
     intent: Optional[dict] = None
 
 
-class ResearchResponse(BaseModel):
+class ResearchResponse(LicenseInfo):
     status:                    str
     dataset_id:                Optional[int]   = None
     dataset_name:              Optional[str]   = None
     source:                    Optional[str]   = None
     source_dataset_id:         Optional[str]   = None
-    file_path:                 Optional[str]   = None
     row_count:                 Optional[int]   = None
     column_count:              Optional[int]   = None
     suggested_target:          Optional[str]   = None
+    already_registered:        bool            = False
     events:                    list[str]       = []
     error:                     Optional[str]   = None
     total_candidates_found:    Optional[int]   = None
@@ -108,18 +113,24 @@ class ResearchResponse(BaseModel):
     llm_mode:                  Optional[str]   = None
 
 
+def _constraints(request: ResearchRequest) -> Optional[dict]:
+    return request.constraints.to_dict() if request.constraints else None
+
+
 def _to_response(result, llm_mode: str) -> "ResearchResponse":
     data = result.model_dump()
     candidates = [c.model_dump() if hasattr(c, "model_dump") else c for c in result.all_candidates[:20]]
     data.pop("all_candidates", None)
+    data.pop("file_path", None)  # sunucu dosya yolu istemciye verilmez
     return ResearchResponse(**data, candidates=candidates, llm_mode=llm_mode)
 
 
 def _make_agent(llm_mode: str, storage_dir: str) -> ResearchAgent:
+    from src.llm_client import LLMConfigurationError
     from src.workflow.runner import build_llm_client
     try:
         llm = build_llm_client(llm_mode)
-    except Exception as exc:
+    except LLMConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"LLM yapılandırma hatası: {exc}. Deterministik mod seçilebilir.",
@@ -139,6 +150,7 @@ def _research_dir() -> str:
 def find_dataset(
     request:      ResearchRequest,
     current_user: dict = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
 ):
     """
     Doğal dil sorgusuna göre uygun veri seti keşfeder.
@@ -161,7 +173,7 @@ def find_dataset(
     agent = _make_agent(request.llm_mode, safe_dir)
     try:
         result = agent.research(
-            query=request.query, constraints=request.constraints, sources=request.sources,
+            query=request.query, constraints=_constraints(request), sources=request.sources,
         )
     except HTTPException:
         raise
@@ -169,9 +181,11 @@ def find_dataset(
         logger.error("Araştırma ajanı beklenmeyen hata: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Araştırma ajanı hatası: {exc}",
+            detail=_AGENT_ERROR,
         )
 
+    if result.dataset_id:
+        grant_dataset_access(conn, current_user["id"], result.dataset_id, result.dataset_name)
     return _to_response(result, request.llm_mode)
 
 
@@ -190,12 +204,12 @@ def search_candidates(
     agent = _make_agent(request.llm_mode, _research_dir())
     try:
         result = agent.research(
-            query=request.query.strip(), constraints=request.constraints,
+            query=request.query.strip(), constraints=_constraints(request),
             sources=request.sources, search_only=True,
         )
     except Exception as exc:
         logger.error("Araştırma araması hatası: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Araştırma ajanı hatası: {exc}")
+        raise HTTPException(status_code=500, detail=_AGENT_ERROR)
     return _to_response(result, request.llm_mode)
 
 
@@ -203,6 +217,7 @@ def search_candidates(
 def register_candidate(
     request:      RegisterCandidateRequest,
     current_user: dict = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
 ):
     """
     Kullanıcının seçtiği adayı izin listeli sağlayıcıdan güvenli biçimde
@@ -215,4 +230,6 @@ def register_candidate(
         request.source, request.source_id, config.DB_PATH,
         name=request.name, intent=request.intent,
     )
+    if result.dataset_id:
+        grant_dataset_access(conn, current_user["id"], result.dataset_id, result.dataset_name)
     return _to_response(result, "manual")

@@ -21,4 +21,4 @@ Kullanıcıların veri seti seçimi, veri analizi, ön işleme ve model değerle
 
 ## Not
 
-Bu çalışma bir arayüz prototipidir. Gerçek backend ve yapay zekâ işlemlerini gerçekleştirmemektedir.
+Bu çalışma bir arayüz prototipidir. Gerçek backend ve yapay zekâ işlemlerini gerçekleştirmemektedir. Çalışan arayüz için [kullanıcı kılavuzuna](../kullanici-kilavuzu.md) bakın.

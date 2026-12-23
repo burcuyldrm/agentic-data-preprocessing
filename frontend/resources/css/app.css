@@ -66,11 +66,14 @@
 }
 
 /* ── Cards ──────────────────────────────────────── */
-.card {
-    background-color: #ffffff;
-    border-radius: 12px;
-    border: 1px solid #e5e7eb;
-    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.05);
+/* In the components layer so that border utilities (selected card, status stripe) can override it. */
+@layer components {
+    .card {
+        background-color: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.05);
+    }
 }
 .card-inner {
     background-color: #ffffff;
@@ -246,4 +249,13 @@
 }
 .data-table tr:hover td {
     background-color: #faf9ff;
+}
+
+/* ── Label/value lists: long values wrap instead of widening the page ── */
+dl > .flex {
+    column-gap: 12px;
+}
+dl dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }

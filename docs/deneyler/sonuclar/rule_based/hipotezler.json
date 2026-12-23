@@ -1,0 +1,505 @@
+{
+  "client": "rule_based",
+  "smoke": false,
+  "protocol_sha256": "202f0ea628daf7646352ed930a12dce441e58583f7d33e5a93545780194a3750",
+  "planned_runs": 200,
+  "missing_runs": [],
+  "h1": {
+    "decision": "desteklenmedi",
+    "comparisons": [
+      {
+        "comparison": "C-A",
+        "n_datasets": 10,
+        "excluded_datasets": [],
+        "mean_effect": 0.00645680583494788,
+        "median_effect": 0.0019391590559244374,
+        "ci95": [
+          -0.0003082495829130608,
+          0.013943043525828256
+        ],
+        "wins": 7,
+        "ties": 1,
+        "losses": 2,
+        "p_one_sided": 0.037109375,
+        "rank_biserial": 0.6666666666666666,
+        "leave_one_out_range": [
+          0.003770505465596994,
+          0.008512968990932783
+        ],
+        "effects": [
+          {
+            "dataset": "abalone",
+            "task_type": "regression",
+            "effect": 0.002542856927471462,
+            "seed_std": 0.0056860009468820945,
+            "seeds": 5
+          },
+          {
+            "dataset": "adult",
+            "task_type": "classification",
+            "effect": 8.676543361840694e-05,
+            "seed_std": 0.00019401340766800348,
+            "seeds": 5
+          },
+          {
+            "dataset": "auto_mpg",
+            "task_type": "regression",
+            "effect": 0.0013354611843774127,
+            "seed_std": 0.009106277463183406,
+            "seeds": 5
+          },
+          {
+            "dataset": "bike_sharing",
+            "task_type": "regression",
+            "effect": -2.4220892324151312e-06,
+            "seed_std": 6.153275164863105e-05,
+            "seeds": 5
+          },
+          {
+            "dataset": "california_housing",
+            "task_type": "regression",
+            "effect": 0.02128398097143506,
+            "seed_std": 0.015566489278996481,
+            "seeds": 5
+          },
+          {
+            "dataset": "colic",
+            "task_type": "classification",
+            "effect": 0.0067634054217912435,
+            "seed_std": 0.025154527614587738,
+            "seeds": 5
+          },
+          {
+            "dataset": "eucalyptus",
+            "task_type": "classification",
+            "effect": 0.013973163909828026,
+            "seed_std": 0.020789242427711144,
+            "seeds": 5
+          },
+          {
+            "dataset": "sick",
+            "task_type": "classification",
+            "effect": 0.03063350915910586,
+            "seed_std": 0.02869665029083764,
+            "seeds": 5
+          },
+          {
+            "dataset": "student_performance",
+            "task_type": "regression",
+            "effect": -0.012048662568916247,
+            "seed_std": 0.016975724971026285,
+            "seeds": 5
+          },
+          {
+            "dataset": "vehicle",
+            "task_type": "classification",
+            "effect": 0.0,
+            "seed_std": 0.0,
+            "seeds": 5
+          }
+        ],
+        "p_holm": 0.07421875,
+        "passed": false
+      },
+      {
+        "comparison": "C-B",
+        "n_datasets": 10,
+        "excluded_datasets": [],
+        "mean_effect": 0.005745103404019335,
+        "median_effect": 0.0019124047711388899,
+        "ci95": [
+          -0.00043400102214203034,
+          0.012127655598715707
+        ],
+        "wins": 7,
+        "ties": 1,
+        "losses": 2,
+        "p_one_sided": 0.037109375,
+        "rank_biserial": 0.6666666666666666,
+        "leave_one_out_range": [
+          0.0037474968431386174,
+          0.007722188512123289
+        ],
+        "effects": [
+          {
+            "dataset": "abalone",
+            "task_type": "regression",
+            "effect": 0.002542856927471462,
+            "seed_std": 0.0056860009468820945,
+            "seeds": 5
+          },
+          {
+            "dataset": "adult",
+            "task_type": "classification",
+            "effect": 8.676543361840694e-05,
+            "seed_std": 0.00019401340766800348,
+            "seeds": 5
+          },
+          {
+            "dataset": "auto_mpg",
+            "task_type": "regression",
+            "effect": 0.0012819526148063177,
+            "seed_std": 0.009387818015899939,
+            "seeds": 5
+          },
+          {
+            "dataset": "bike_sharing",
+            "task_type": "regression",
+            "effect": -2.4220892324151312e-06,
+            "seed_std": 6.153275164863105e-05,
+            "seeds": 5
+          },
+          {
+            "dataset": "california_housing",
+            "task_type": "regression",
+            "effect": 0.02128450897200949,
+            "seed_std": 0.015571371168523699,
+            "seeds": 5
+          },
+          {
+            "dataset": "colic",
+            "task_type": "classification",
+            "effect": 0.006609308388662515,
+            "seed_std": 0.014778862841308983,
+            "seeds": 5
+          },
+          {
+            "dataset": "eucalyptus",
+            "task_type": "classification",
+            "effect": 0.013973163909828026,
+            "seed_std": 0.020789242427711144,
+            "seeds": 5
+          },
+          {
+            "dataset": "sick",
+            "task_type": "classification",
+            "effect": 0.02372356245194579,
+            "seed_std": 0.025209601053385135,
+            "seeds": 5
+          },
+          {
+            "dataset": "student_performance",
+            "task_type": "regression",
+            "effect": -0.012048662568916247,
+            "seed_std": 0.016975724971026285,
+            "seeds": 5
+          },
+          {
+            "dataset": "vehicle",
+            "task_type": "classification",
+            "effect": 0.0,
+            "seed_std": 0.0,
+            "seeds": 5
+          }
+        ],
+        "p_holm": 0.07421875,
+        "passed": false
+      }
+    ]
+  },
+  "h2": {
+    "decision": "desteklenmedi",
+    "comparison": {
+      "comparison": "D-C",
+      "n_datasets": 10,
+      "excluded_datasets": [],
+      "mean_effect": -0.00021096960085322626,
+      "median_effect": 0.0,
+      "ci95": [
+        -0.00182827559706408,
+        0.001654782324678668
+      ],
+      "wins": 2,
+      "ties": 4,
+      "losses": 4,
+      "p_one_sided": 0.75,
+      "rank_biserial": -0.28888888888888886,
+      "leave_one_out_range": [
+        -0.0009957569738950004,
+        0.00029383651844506814
+      ],
+      "effects": [
+        {
+          "dataset": "abalone",
+          "task_type": "regression",
+          "effect": -0.002283359265523959,
+          "seed_std": 0.007112321618058556,
+          "seeds": 5
+        },
+        {
+          "dataset": "adult",
+          "task_type": "classification",
+          "effect": 0.0,
+          "seed_std": 0.0,
+          "seeds": 5
+        },
+        {
+          "dataset": "auto_mpg",
+          "task_type": "regression",
+          "effect": 0.00034406056062138453,
+          "seed_std": 0.0007693428019261031,
+          "seeds": 5
+        },
+        {
+          "dataset": "bike_sharing",
+          "task_type": "regression",
+          "effect": -0.00022725101498306637,
+          "seed_std": 0.00019540493028451388,
+          "seeds": 5
+        },
+        {
+          "dataset": "california_housing",
+          "task_type": "regression",
+          "effect": -0.004754224674537876,
+          "seed_std": 0.010340601733236879,
+          "seeds": 5
+        },
+        {
+          "dataset": "colic",
+          "task_type": "classification",
+          "effect": 0.0,
+          "seed_std": 0.0,
+          "seeds": 5
+        },
+        {
+          "dataset": "eucalyptus",
+          "task_type": "classification",
+          "effect": 0.006852116756522741,
+          "seed_std": 0.010423675311258502,
+          "seeds": 5
+        },
+        {
+          "dataset": "sick",
+          "task_type": "classification",
+          "effect": 0.0,
+          "seed_std": 0.0,
+          "seeds": 5
+        },
+        {
+          "dataset": "student_performance",
+          "task_type": "regression",
+          "effect": 0.0,
+          "seed_std": 0.0,
+          "seeds": 5
+        },
+        {
+          "dataset": "vehicle",
+          "task_type": "classification",
+          "effect": -0.002041038370631487,
+          "seed_std": 0.011515619056031287,
+          "seeds": 5
+        }
+      ]
+    },
+    "margin": 0.01,
+    "p_non_inferiority": 0.0009765625,
+    "lower_bound_95_one_sided": -0.001584284228798541,
+    "non_inferior": true,
+    "attempts_to_best": {
+      "column": "best_attempt_ordinal",
+      "mean_C": 2.2399999999999998,
+      "mean_D": 2.2399999999999998,
+      "mean_reduction": -5.551115123125783e-18,
+      "ci95": [
+        -0.34,
+        0.39999999999999997
+      ],
+      "p_one_sided": 0.703125,
+      "rank_biserial": -0.2222222222222222,
+      "n_nonzero": 6,
+      "per_dataset": [
+        {
+          "dataset": "abalone",
+          "C": 2.4,
+          "D": 1.0,
+          "reduction": 1.4
+        },
+        {
+          "dataset": "adult",
+          "C": 1.6,
+          "D": 1.6,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "auto_mpg",
+          "C": 2.6,
+          "D": 3.4,
+          "reduction": -0.8
+        },
+        {
+          "dataset": "bike_sharing",
+          "C": 3.0,
+          "D": 3.6,
+          "reduction": -0.6
+        },
+        {
+          "dataset": "california_housing",
+          "C": 3.8,
+          "D": 3.2,
+          "reduction": 0.6
+        },
+        {
+          "dataset": "colic",
+          "C": 1.8,
+          "D": 1.8,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "eucalyptus",
+          "C": 2.2,
+          "D": 2.4,
+          "reduction": -0.2
+        },
+        {
+          "dataset": "sick",
+          "C": 2.0,
+          "D": 2.0,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "student_performance",
+          "C": 2.0,
+          "D": 2.0,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "vehicle",
+          "C": 1.0,
+          "D": 1.4,
+          "reduction": -0.4
+        }
+      ]
+    },
+    "attempts_total": {
+      "column": "evaluated_attempts",
+      "mean_C": 3.78,
+      "mean_D": 3.8600000000000003,
+      "mean_reduction": -0.08,
+      "ci95": [
+        -0.4800000000000001,
+        0.28
+      ],
+      "p_one_sided": 0.71875,
+      "rank_biserial": -0.24444444444444444,
+      "n_nonzero": 6,
+      "per_dataset": [
+        {
+          "dataset": "abalone",
+          "C": 3.8,
+          "D": 3.0,
+          "reduction": 0.8
+        },
+        {
+          "dataset": "adult",
+          "C": 3.4,
+          "D": 3.4,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "auto_mpg",
+          "C": 4.4,
+          "D": 4.6,
+          "reduction": -0.2
+        },
+        {
+          "dataset": "bike_sharing",
+          "C": 3.0,
+          "D": 4.6,
+          "reduction": -1.6
+        },
+        {
+          "dataset": "california_housing",
+          "C": 5.0,
+          "D": 4.2,
+          "reduction": 0.8
+        },
+        {
+          "dataset": "colic",
+          "C": 3.4,
+          "D": 3.4,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "eucalyptus",
+          "C": 4.0,
+          "D": 4.4,
+          "reduction": -0.4
+        },
+        {
+          "dataset": "sick",
+          "C": 4.0,
+          "D": 4.0,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "student_performance",
+          "C": 3.8,
+          "D": 3.8,
+          "reduction": 0.0
+        },
+        {
+          "dataset": "vehicle",
+          "C": 3.0,
+          "D": 3.2,
+          "reduction": -0.2
+        }
+      ]
+    },
+    "fewer_attempts_to_best": false,
+    "fewer_attempts_total": false
+  },
+  "feedback_decomposition": {
+    "initial_policy": 0.0,
+    "iteration": 0.008919716324615998
+  },
+  "reach_c_best": {
+    "runs": 50,
+    "reached": 38,
+    "not_reached": 12,
+    "mean_ordinal_when_reached": 2.0789473684210527
+  },
+  "memory": {
+    "runs": 50,
+    "hits": 30,
+    "hit_datasets": [
+      "abalone",
+      "auto_mpg",
+      "bike_sharing",
+      "california_housing",
+      "eucalyptus",
+      "vehicle"
+    ],
+    "hit_subset": {
+      "n_datasets": 6,
+      "mean_effect": -0.00035161600142204376,
+      "ci95": [
+        -0.0028334225531839534,
+        0.002762668865672361
+      ],
+      "to_best": -2.7755575615628914e-17,
+      "total": -0.13333333333333333
+    }
+  },
+  "without_atypical_cell": {
+    "C-A": 0.006965690327729282,
+    "C-B": 0.006254274160856324,
+    "D-C": -0.00031644878019971526
+  },
+  "targets": [
+    {
+      "target": "Koşuların en az %95'i başarılı",
+      "measured": "200/200 (%100,00)",
+      "met": true
+    },
+    {
+      "target": "C, A'ya göre veri setlerinin en az yarısında ≥%2 iyileşme",
+      "measured": "2/10 veri seti",
+      "met": false
+    },
+    {
+      "target": "C ve D: ≤5 deneme, ≤600 sn, ≤15 sağlayıcı çağrısı",
+      "measured": "en yüksek 5 deneme, 173,6 sn, 0 çağrı",
+      "met": true
+    }
+  ]
+}

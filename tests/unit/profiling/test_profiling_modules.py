@@ -77,3 +77,24 @@ class TestShimIdentity:
         from src.profiling import load_dataset as PkgLoad
         from src.profiling.loader import load_dataset as ModLoad
         assert PkgLoad is ModLoad
+
+
+class TestDetectorStringColumns:
+    def test_no_pandas_deprecation_and_all_text_dtypes_detected(self):
+        """pandas 3 'object' seçicisinin 'str' sütunlarını örtük kapsaması kaldırılıyor."""
+        import warnings
+
+        import pandas as pd
+
+        from src.profiling.detector import detect_column_types
+
+        df = pd.DataFrame({
+            "metin": pd.Series(["a", "b"], dtype="str"),
+            "nesne": pd.Series(["a", "b"], dtype="object"),
+            "kategori": pd.Series(["a", "b"], dtype="category"),
+            "mantik": [True, False], "sayi": [1.0, 2.0], "y": [0, 1],
+        })
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            types = detect_column_types(df, "y")
+        assert types == {"numeric": ["sayi"], "categorical": ["metin", "nesne", "kategori", "mantik"]}

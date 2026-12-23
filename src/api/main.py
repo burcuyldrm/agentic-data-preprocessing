@@ -13,6 +13,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import src.config as config
+from src.api.errors import register_error_handlers
+from src.api.rate_limit import RateLimitMiddleware
 from src.api.routers import auth as auth_router
 from src.api.routers import analysis as analysis_router
 from src.api.routers import runs as runs_router
@@ -47,6 +49,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# NFR-01: tüm hata yanıtlarında ortak biçim, yakalanmayan istisnalarda güvenli 500.
+register_error_handlers(app)
+
+# NFR-04: istek sınırlama. CORS'tan önce eklenir; böylece 429 yanıtı da CORS başlığı alır.
+app.add_middleware(RateLimitMiddleware)
+
 # CORS — Mimari notu: Laravel backend PHP üzerinden sunucu taraflı proxy yapıyor;
 # tarayıcı FastAPI'ye doğrudan bağlanmıyor. Bu CORS yapılandırması yalnızca
 # direkt API erişimine (Swagger UI, geliştirme araçları) izin vermek içindir.
@@ -68,6 +76,7 @@ app.add_middleware(
 app.include_router(auth_router.router)
 app.include_router(analysis_router.router)
 app.include_router(runs_router.router)        # BE-01: analiz geçmişi
+app.include_router(runs_router.results_router)  # GET /results/{job_id}
 app.include_router(datasets_router.router)    # veri seti meta verisi
 app.include_router(memory_router.router)      # deneyim belleği
 app.include_router(research_router.router)    # FR-02/FR-03: araştırma ajanı

@@ -29,8 +29,10 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from src.agents.evaluation_agent import TERMINATION_LABELS
 from src.core.utils import utc_now
-from src.llm_client import LLMConfigurationError, StubLLMClient, create_llm_client
+from src.datasets.access import can_access_dataset, grant_dataset_access, visible_dataset_name
+from src.llm_client import LLMConfigurationError, RuleBasedStrategyClient, StubLLMClient, create_llm_client
 from src.orchestration.config import OrchestratorConfig
 from src.orchestration.runner import Orchestrator
 from src.persistence.db import init_db
@@ -39,6 +41,12 @@ from src.workflow.events import WorkflowEventLog
 logger = logging.getLogger(__name__)
 
 WORKFLOW_LLM_BUDGET = 15
+# İstemciye ham istisna metni verilmez; ayrıntı job_id ile sunucu günlüğündedir.
+UNEXPECTED_JOB_ERROR = "Beklenmeyen bir iş akışı hatası oluştu; ayrıntılar sunucu günlüğüne yazıldı."
+
+_PROVIDER_LABELS = {"OpenAILLMClient": "OpenAI", "GeminiLLMClient": "Gemini"}
+_STATUS_LABELS = {"completed": "tamamlandı", "failed": "başarısız"}
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -64,9 +72,9 @@ def resolve_dataset_path(file_path: str) -> str:
 
 
 def build_llm_client(llm_mode: str):
-    """llm_mode='deterministic' → açıkça seçilmiş stub; aksi halde ortam yapılandırması."""
+    """llm_mode='deterministic' → kural tabanlı geri bildirim politikası; aksi halde ortam yapılandırması."""
     if llm_mode == "deterministic":
-        return StubLLMClient()
+        return RuleBasedStrategyClient()
     return create_llm_client()
 
 
@@ -95,7 +103,7 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
             return
         provider = type(llm).__name__
         log.emit("orchestrator", "workflow_started",
-                 f"İş akışı başladı (LLM modu: {'deterministik (LLM yok)' if isinstance(llm, StubLLMClient) else provider}).",
+                 f"İş akışı başladı (karar kaynağı: {'deterministik kurallar, LLM yok' if isinstance(llm, StubLLMClient) else _PROVIDER_LABELS.get(provider, 'LLM')}).",
                  {"request": {k: v for k, v in request.items() if k != "upload_path"},
                   "llm_provider": provider, "llm_mode": llm_mode,
                   "llm_budget_total": WORKFLOW_LLM_BUDGET,
@@ -123,12 +131,13 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                 request["query"], db_path,
                 constraints=constraints,
                 sources=request.get("sources"),
-                llm_budget=2,
+                require_target=True,
+                user_target=target,
             )
             research_calls = result.llm_calls_used
             total_provider_calls = research_calls
             log.set_llm_calls(total_provider_calls)
-            research_payload = result.model_dump(exclude={"all_candidates"})
+            research_payload = result.model_dump(exclude={"all_candidates", "file_path"})
             research_payload["top_candidates"] = [c.model_dump() for c in result.all_candidates[:10]]
             log.update_job(research_json=json.dumps(research_payload, ensure_ascii=False, default=str))
 
@@ -138,6 +147,11 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                       {"research_status": result.status, "failure_reason": result.failure_reason})
                 return
             dataset_id = result.dataset_id
+            conn = init_db(db_path)
+            try:
+                grant_dataset_access(conn, user_id, dataset_id, result.dataset_name)
+            finally:
+                conn.close()
             target = target or result.suggested_target
             task_type = task_type or (result.intent or {}).get("task_type")
             log.update_job(dataset_id=dataset_id)
@@ -153,16 +167,18 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                     "SELECT id, name, file_path, default_target, download_status FROM datasets WHERE id = ?",
                     (dataset_id,),
                 ).fetchone()
+                if row is not None and not can_access_dataset(conn, user_id, dataset_id):
+                    row = None
+                dataset_name = visible_dataset_name(conn, user_id, dataset_id)
             finally:
                 conn.close()
             if row is None:
-                _fail(f"Veri seti bulunamadı: dataset_id={dataset_id}", "dataset_missing")
+                _fail(f"Veri seti bulunamadı veya erişiminiz yok (kimlik: {dataset_id}).", "dataset_missing")
                 return
             dataset_path = resolve_dataset_path(row["file_path"])
-            dataset_name = row["name"]
             target = target or row["default_target"]
             if not os.path.isfile(dataset_path):
-                _fail(f"Veri seti dosyası bulunamadı: {os.path.basename(dataset_path)}", "dataset_missing")
+                _fail("Veri setinin dosyası sunucuda bulunamadı; veri setini yeniden yükleyin.", "dataset_missing")
                 return
 
         if not target:
@@ -227,7 +243,8 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                            result_json=json.dumps({"runs": results, "target": target},
                                                   ensure_ascii=False, default=str))
             log.emit("orchestrator", "analysis_run_finished",
-                     f"Mod {mode} bitti: {result.status}, sonlanma nedeni: {result.termination_reason}.",
+                     f"Mod {mode} {_STATUS_LABELS.get(result.status, result.status)}. Sonlanma nedeni: "
+                     f"{TERMINATION_LABELS.get(result.termination_reason, 'belirtilmedi')}.",
                      summary)
             if result.status != "completed" and len(modes) == 1:
                 break
@@ -255,8 +272,8 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
     except Exception as exc:  # beklenmeyen hata — sahte başarı yok
         logger.error("İş akışı hatası (job_id=%s): %s", job_id, exc, exc_info=True)
         try:
-            _fail(f"Beklenmeyen iş akışı hatası: {exc}", "workflow_error")
+            _fail(UNEXPECTED_JOB_ERROR, "workflow_error")
         except Exception:
-            pass
+            logger.exception("İş hata durumu kaydedilemedi (job_id=%s)", job_id)
     finally:
         log.close()

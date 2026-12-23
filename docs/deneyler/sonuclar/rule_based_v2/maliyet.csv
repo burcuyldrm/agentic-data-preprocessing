@@ -1,0 +1,5 @@
+mode,kosu,basarisiz,duration_seconds,evaluated_attempts,best_attempt_ordinal,duplicate_rejections,strategy_calls,provider_calls,prompt_tokens,output_tokens,cost_usd,toplam_sure_sn,toplam_saglayici_cagrisi
+A,50,0,2.004493656158447,1.0,1.0,0.0,0.0,0.0,,,,100.22468280792236,0
+B,50,0,1.9389259910583496,1.0,1.0,0.0,0.0,0.0,,,,96.94629955291748,0
+C,50,0,12.503729763031005,3.78,2.26,0.0,3.92,0.0,,,,625.1864881515503,0
+D,50,0,17.899800214767456,3.8,2.42,0.3,2.6,0.0,,,,894.9900107383728,0

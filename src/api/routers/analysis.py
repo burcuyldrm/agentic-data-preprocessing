@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-import tempfile
 import threading
 import hashlib
 import json
@@ -25,15 +24,18 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 import src.config as config
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import MAX_RANDOM_SEED, DbInt, Offset, ResearchConstraints
 from src.core.utils import utc_now as _utc_now
+from src.datasets.access import can_access_dataset
 from src.orchestrator import Orchestrator, OrchestratorConfig
 from src.workflow.events import TERMINAL_JOB_STATUSES, derive_agent_states, fetch_events
-from src.workflow.runner import WORKFLOW_LLM_BUDGET, run_workflow_job
+from src.workflow.executor import job_executor
+from src.workflow.runner import UNEXPECTED_JOB_ERROR, WORKFLOW_LLM_BUDGET, run_workflow_job
 
 logger = logging.getLogger(__name__)
 
@@ -103,14 +105,14 @@ class WorkflowRequest(BaseModel):
     (kayıtlı veri seti) alanlarından tam olarak biri verilmelidir.
     """
     query:           Optional[str] = Field(default=None, max_length=500)
-    dataset_id:      Optional[int] = None
+    dataset_id:      Optional[DbInt] = None
     target:          Optional[str] = Field(default=None, max_length=200)
     task_type:       Optional[Literal["classification", "regression"]] = None
     experiment_mode: Literal["A", "B", "C", "D", "ALL"] = "D"
     max_attempts:    int = Field(default=5, ge=1, le=5)
-    random_seed:     int = 42
+    random_seed:     int = Field(default=42, ge=0, le=MAX_RANDOM_SEED)
     llm_mode:        Literal["auto", "deterministic"] = "auto"
-    constraints:     Optional[dict] = None
+    constraints:     Optional[ResearchConstraints] = None
     sources:         Optional[list[Literal["openml", "uci"]]] = None
 
 
@@ -172,6 +174,37 @@ def _complete_job(
     conn.commit()
 
 
+def _execute_job(job_id: str, request: dict, user_id: int, db_path: str) -> None:
+    """İş akışını çalıştırır; yürütücüden kaçan hata işi 'running' durumunda bırakmaz."""
+    from src.persistence.db import init_db as _init_db
+
+    try:
+        run_workflow_job(job_id, request, user_id, db_path)
+    except Exception:
+        logger.exception("İş yürütülemedi (job_id=%s)", job_id)
+        conn = _init_db(db_path)
+        try:
+            _complete_job(conn, job_id, None, "failed", UNEXPECTED_JOB_ERROR, "workflow_error")
+        finally:
+            conn.close()
+
+
+def _validate_upload(path: str) -> None:
+    """Yüklenen dosya CSV değilse, bozuksa veya sınırları aşıyorsa HTTP 422 döndürür."""
+    from src.agents.validator import ValidationError, validate_csv
+
+    try:
+        validate_csv(path)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"CSV doğrulama hatası: {exc}")
+
+
+def _job_phase(row: sqlite3.Row) -> str:
+    if row["status"] in TERMINAL_JOB_STATUSES:
+        return "done"
+    return "queued" if row["current_stage"] == "queued" else "running"
+
+
 def _get_job_for_user(
     conn: sqlite3.Connection, job_id: str, user_id: int
 ) -> Optional[sqlite3.Row]:
@@ -191,7 +224,7 @@ def run_analysis(
     target:          str        = Form(...),
     experiment_mode: str        = Form("C"),
     max_attempts:    int        = Form(5),
-    random_seed:     int        = Form(42),
+    random_seed:     int        = Form(42, ge=0, le=MAX_RANDOM_SEED),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -201,7 +234,7 @@ def run_analysis(
     - `file`            : CSV dosyası (multipart/form-data)
     - `target`          : Hedef sütun adı
     - `experiment_mode` : A/B/C/D (varsayılan C)
-    - `max_attempts`    : Maksimum deneme sayısı (1–10)
+    - `max_attempts`    : Maksimum deneme sayısı (1–5)
     - `random_seed`     : Rastgelelik tohumu
     """
     if experiment_mode not in _VALID_MODES:
@@ -209,32 +242,28 @@ def run_analysis(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Geçersiz experiment_mode. Geçerli değerler: {sorted(_VALID_MODES)}",
         )
-    if not (1 <= max_attempts <= 10):
+    if not (1 <= max_attempts <= 5):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="max_attempts 1 ile 10 arasında olmalıdır.",
+            detail="max_attempts 1 ile 5 arasında olmalıdır.",
         )
 
-    suffix = os.path.splitext(file.filename or "upload.csv")[1] or ".csv"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(file.file.read())
-        tmp_path = tmp.name
-
-    try:
-        cfg    = OrchestratorConfig(
-            max_attempts    = max_attempts,
-            experiment_mode = experiment_mode,
-            random_seed     = random_seed,
-        )
-        orch   = Orchestrator(config=cfg)
-        result = orch.run(
-            csv_path     = tmp_path,
-            target       = target,
-            db_path      = config.DB_PATH,
-            user_id      = current_user["id"],
-        )
-    finally:
-        os.unlink(tmp_path)
+    # Kayıt dosya yolunu tuttuğu için dosya kalıcı saklanır; geçici dosya kaydı bozardı.
+    path, _digest, original = persist_upload(file)
+    _validate_upload(path)
+    cfg    = OrchestratorConfig(
+        max_attempts    = max_attempts,
+        experiment_mode = experiment_mode,
+        random_seed     = random_seed,
+    )
+    orch   = Orchestrator(config=cfg)
+    result = orch.run(
+        csv_path     = path,
+        target       = target,
+        db_path      = config.DB_PATH,
+        user_id      = current_user["id"],
+        dataset_name = original,
+    )
 
     return RunResponse(
         status              = result.status,
@@ -275,8 +304,9 @@ def persist_upload(file: UploadFile) -> tuple[str, str, str]:
     suffix = os.path.splitext(original)[1].lower() or ".csv"
     if suffix not in (".csv", ".txt"):
         raise HTTPException(status_code=422, detail="Yalnızca CSV dosyaları desteklenir.")
-    data = file.file.read()
-    if len(data) > 50 * 1024 * 1024:
+    limit = 50 * 1024 * 1024
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
         raise HTTPException(status_code=413, detail="Dosya 50 MB sınırını aşıyor.")
     if not data.strip():
         raise HTTPException(status_code=422, detail="Dosya boş.")
@@ -298,16 +328,16 @@ def run_analysis_async(
     target:           str            = Form(...),
     experiment_mode:  str            = Form("C"),
     max_attempts:     int            = Form(5),
-    random_seed:      int            = Form(42),
+    random_seed:      int            = Form(42, ge=0, le=MAX_RANDOM_SEED),
     task_type:        Optional[str]  = Form(None),
     llm_mode:         str            = Form("auto"),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user:     dict           = Depends(get_current_user),
     conn:             sqlite3.Connection = Depends(get_db),
 ):
     """
     Yüklenen CSV için birleşik iş akışını arka planda başlatır ve hemen
-    `job_id` döndürür (HTTP 202).
+    `job_id` döndürür (HTTP 202). Eşzamanlı iş sınırı (MAX_CONCURRENT_JOBS)
+    doluysa iş sırada bekler; durum yanıtında `phase: "queued"` görünür.
 
     Dosya kalıcı olarak saklanır (içerik hash'iyle adlandırılır); iş kaydı
     ve olaylar SQLite'ta tutulur, sunucu yeniden başlatılsa da durum korunur.
@@ -318,10 +348,10 @@ def run_analysis_async(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Geçersiz experiment_mode. Geçerli değerler: {sorted(_VALID_MODES)}",
         )
-    if not (1 <= max_attempts <= 10):
+    if not (1 <= max_attempts <= 5):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="max_attempts 1 ile 10 arasında olmalıdır.",
+            detail="max_attempts 1 ile 5 arasında olmalıdır.",
         )
     if task_type not in (None, "", "classification", "regression"):
         raise HTTPException(status_code=422, detail="task_type classification veya regression olmalıdır.")
@@ -329,6 +359,7 @@ def run_analysis_async(
         raise HTTPException(status_code=422, detail="llm_mode auto veya deterministic olmalıdır.")
 
     path, _digest, original = persist_upload(file)
+    _validate_upload(path)
 
     job_id = str(uuid.uuid4())
     request = {
@@ -340,14 +371,13 @@ def run_analysis_async(
                 request={k: v for k, v in request.items() if k != "upload_path"},
                 experiment_mode=experiment_mode)
 
-    background_tasks.add_task(run_workflow_job, job_id, request, current_user["id"], config.DB_PATH)
+    job_executor.submit(_execute_job, job_id, request, current_user["id"], config.DB_PATH)
     return AsyncRunResponse(job_id=job_id, status="running")
 
 
 @router.post("/jobs", response_model=WorkflowStartResponse, status_code=status.HTTP_202_ACCEPTED)
 def start_workflow(
     body:             WorkflowRequest,
-    background_tasks: BackgroundTasks,
     current_user:     dict               = Depends(get_current_user),
     conn:             sqlite3.Connection = Depends(get_db),
 ):
@@ -357,8 +387,8 @@ def start_workflow(
     - `query` verilirse Research Agent veri setini keşfeder, doğrular ve kaydeder.
     - `dataset_id` verilirse kayıtlı veri seti (internet araması gerekmeden) kullanılır.
     - `experiment_mode="ALL"` aynı veri seti/hedef/tohum ile A, B, C, D'yi sırayla çalıştırır.
-    - `llm_mode="deterministic"` gerçek LLM yerine açıkça etiketlenmiş deterministik
-      aday listesini kullanır (sağlayıcı erişilemezse demo dayanıklılığı için).
+    - `llm_mode="deterministic"` gerçek LLM yerine açıkça etiketlenmiş kural tabanlı
+      geri bildirim politikasını kullanır (sağlayıcı erişilemezse demo dayanıklılığı için).
 
     Aynı kullanıcı aynı isteği 15 sn içinde tekrar gönderirse yeni iş açılmaz;
     çalışan işin kimliği döner (çift gönderim koruması).
@@ -372,7 +402,8 @@ def start_workflow(
         row = conn.execute(
             "SELECT id, download_status, default_target FROM datasets WHERE id = ?", (body.dataset_id,)
         ).fetchone()
-        if row is None:
+        # Erişim yoksa, var olmayan kayıtla aynı yanıt döner.
+        if row is None or not can_access_dataset(conn, current_user["id"], body.dataset_id):
             raise HTTPException(status_code=404, detail=f"Veri seti bulunamadı: id={body.dataset_id}")
         if row["download_status"] != "ready":
             raise HTTPException(status_code=422, detail="Veri seti analiz için hazır değil.")
@@ -381,6 +412,7 @@ def start_workflow(
 
     request = body.model_dump()
     request["query"] = query or None
+    request["constraints"] = body.constraints.to_dict() if body.constraints else None
     if body.experiment_mode == "ALL":
         request["modes"] = ["A", "B", "C", "D"]
     canonical = json.dumps(request, sort_keys=True, ensure_ascii=False)
@@ -403,7 +435,7 @@ def start_workflow(
                 experiment_mode=body.experiment_mode, dataset_id=body.dataset_id)
     conn.execute("UPDATE async_jobs SET request_json = ? WHERE job_id = ?", (canonical, job_id))
     conn.commit()
-    background_tasks.add_task(run_workflow_job, job_id, request, current_user["id"], config.DB_PATH)
+    job_executor.submit(_execute_job, job_id, request, current_user["id"], config.DB_PATH)
     return WorkflowStartResponse(job_id=job_id, status="running")
 
 
@@ -438,8 +470,10 @@ def _job_status_payload(
     research = _load(row["research_json"])
     if research:
         research.pop("events", None)
-    phase = "queued" if row["current_stage"] == "queued" else (
-        "done" if row["status"] in TERMINAL_JOB_STATUSES else "running")
+        research.pop("file_path", None)  # sunucu dosya yolu
+    phase = _job_phase(row)
+    if phase == "queued":
+        states = {agent: "waiting" for agent in states}
     return JobStatusResponse(
         job_id=row["job_id"],
         status=row["status"],
@@ -472,14 +506,14 @@ def _job_status_payload(
 def get_job_status(
     job_id:       str,
     include_events: bool             = False,
-    after:        int                = 0,
+    after:        Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):
     """
     Arka plan iş akışının anlık durumunu döndürür.
 
-    - `status: "running"`     — İş devam ediyor (`phase`, `current_agent` ile).
+    - `status: "running"`     — İş sırada (`phase: "queued"`) veya çalışıyor (`phase: "running"`).
     - `status: "completed"`   — İş tamamlandı; `run_id` ile rapor sorgulanabilir.
     - `status: "failed"`      — İş başarısız oldu; `error` ve `termination_reason` bulunur.
     - `status: "interrupted"` — Sunucu yeniden başlatıldıktan sonra tamamlanamayan iş.
@@ -508,7 +542,7 @@ def get_job_status(
 @router.get("/jobs/{job_id}/events")
 def get_job_events(
     job_id:       str,
-    after:        int                = 0,
+    after:        Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):
@@ -522,7 +556,7 @@ def get_job_events(
 @router.get("/jobs")
 def list_jobs(
     limit:        int                = 20,
-    offset:       int                = 0,
+    offset:       Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):
@@ -541,6 +575,7 @@ def list_jobs(
     out = []
     for r in rows:
         item = dict(r)
+        item["phase"] = _job_phase(r)
         try:
             item["request"] = json.loads(item.pop("request_json") or "null")
         except json.JSONDecodeError:

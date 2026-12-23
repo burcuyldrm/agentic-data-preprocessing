@@ -22,3 +22,22 @@ os.environ["DB_PATH"] = os.path.join(_TEST_DB_DIR, "pytest_default.db")
 # Yüklenen CSV'ler ve araştırma indirmeleri de repo dışında tutulur.
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DB_DIR, "uploads")
 os.environ["RESEARCH_STORAGE_DIR"] = os.path.join(_TEST_DB_DIR, "research")
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_candidate_metadata_requests(request, monkeypatch):
+    """Aday metadata zenginleştirmesi gerçek ağa çıkmasın (yalnızca `network` testlerinde açık)."""
+    if request.node.get_closest_marker("network") is None:
+        monkeypatch.setattr("src.agents.research_agent.enrich_candidate", lambda c: c)
+
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """Süreç içi istek sayaçları testler arasında birikmemelidir (sınırlama açık kalır)."""
+    from src.api.rate_limit import limiter
+    limiter.reset()
+    yield

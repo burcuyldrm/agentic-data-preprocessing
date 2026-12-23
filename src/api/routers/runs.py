@@ -8,6 +8,7 @@ GET /analysis/runs/{run_id}/report    — Yalnızca nihai rapor.
 GET /analysis/runs/stats              — Kullanıcının tüm çalıştırmaları için toplu istatistik.
 GET /analysis/runs/compare            — Aynı veri seti/tohum için A/B/C/D karşılaştırması.
 GET /analysis/runs/{run_id}/export    — Tam rapor (JSON indirme).
+GET /results/{job_id}                 — FR-09: İşin sonuç raporu (results_router).
 """
 
 from __future__ import annotations
@@ -20,8 +21,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.licensing import LICENSE_COLUMNS_SQL, LicenseInfo, license_fields
+from src.api.params import DbInt, Offset
+from src.datasets.access import VISIBLE_NAME_SQL, redact_retrieval_names
 
 router = APIRouter(prefix="/analysis/runs", tags=["analysis-history"])
+results_router = APIRouter(prefix="/results", tags=["results"])
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +86,7 @@ class AttemptSummary(BaseModel):
     cv_scores_detail:       Optional[dict] = None
 
 
-class ReportDetail(BaseModel):
+class ReportDetail(LicenseInfo):
     best_strategy_id:           Optional[int]   = None
     final_test_primary_score:   Optional[float] = None
     final_test_secondary_score: Optional[float] = None
@@ -97,7 +102,7 @@ class ReportDetail(BaseModel):
     best_strategy:              Optional[dict]  = None
 
 
-class RunDetail(BaseModel):
+class RunDetail(LicenseInfo):
     id:               int
     status:           str
     experiment_mode:  str
@@ -130,11 +135,57 @@ class RunDetail(BaseModel):
     events:           list[dict] = []
 
 
+class RunResult(LicenseInfo):
+    """Tek çalıştırmanın (mod) FR-09 rapor bölümü."""
+    run_id:              int
+    experiment_mode:     str
+    status:              str
+    dataset_id:          Optional[int]   = None
+    dataset_name:        Optional[str]   = None
+    target_column:       Optional[str]   = None
+    task_type:           Optional[str]   = None
+    random_seed:         Optional[int]   = None
+    selected_strategy:   Optional[dict]  = None
+    selection_rationale: Optional[str]   = None
+    primary_metric:      Optional[str]   = None
+    best_cv_score:       Optional[float] = None
+    final_test_primary_score:   Optional[float] = None
+    final_test_secondary_score: Optional[float] = None
+    final_test_metrics:  Optional[dict]  = None
+    attempt_count:       int = 0
+    # Deneme durumlarına göre sayım: success / failed / invalid (reddedilen) ...
+    attempt_status_counts: dict[str, int] = {}
+    attempts:            list[AttemptSummary] = []
+    llm_call_count:      int = 0
+    provider_call_count: int = 0
+    duration_seconds:    Optional[float] = None
+    termination_reason:  Optional[str]   = None
+    error_message:       Optional[str]   = None
+
+
+class JobResult(BaseModel):
+    job_id:             str
+    status:             str
+    ready:              bool           # iş sonlandıysa True; öncesinde rapor kısmidir
+    job_type:           Optional[str]   = None
+    experiment_mode:    Optional[str]   = None
+    error:              Optional[str]   = None
+    termination_reason: Optional[str]   = None
+    created_at:         Optional[str]   = None
+    completed_at:       Optional[str]   = None
+    # Araştırma dahil tüm işin gerçek sağlayıcı çağrıları
+    llm_provider_calls: int = 0
+    total_attempts:     int = 0
+    # Çalıştırmaların toplam süresi (araştırma ve kuyruk bekleme hariç)
+    total_duration_seconds: Optional[float] = None
+    results:            list[RunResult] = []
+
+
 # ---------------------------------------------------------------------------
 # Ortak SQL yardımcısı
 # ---------------------------------------------------------------------------
 
-_RUN_SELECT = """
+_RUN_SELECT = f"""
     SELECT
         ar.id,
         ar.status,
@@ -147,6 +198,7 @@ _RUN_SELECT = """
         ar.finished_at,
         ar.error_message,
         ar.dataset_id,
+        ar.user_id,
         ar.job_id,
         ar.target_column,
         ar.llm_mode,
@@ -154,11 +206,12 @@ _RUN_SELECT = """
         ar.extended_profile,
         ar.protocol_json,
         ar.termination_reason AS run_termination_reason,
-        d.name         AS dataset_name,
+        {VISIBLE_NAME_SQL} AS dataset_name,
         d.row_count    AS dataset_rows,
         d.column_count AS dataset_columns,
         d.source       AS dataset_source,
         d.source_dataset_id,
+        {LICENSE_COLUMNS_SQL},
         COALESCE(ar.task_type, dp.problem_type) AS task_type,
         rpt.cv_primary_score,
         rpt.final_test_primary_score,
@@ -174,7 +227,10 @@ _RUN_SELECT = """
           ORDER BY mr.id DESC LIMIT 1) AS memory_hit
     FROM analysis_runs ar
     LEFT JOIN datasets         d   ON ar.dataset_id = d.id
+    LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id
     LEFT JOIN dataset_profiles dp  ON ar.dataset_id = dp.dataset_id
+        -- Profil başka kullanıcının hedefine ait olabilir; yalnızca aynı hedefte kullanılır.
+        AND (ar.target_column IS NULL OR ar.target_column = dp.target_column)
     LEFT JOIN analysis_reports rpt ON ar.id = rpt.analysis_run_id
 """
 
@@ -280,8 +336,9 @@ def _attempt_rows_to_list(rows) -> list[AttemptSummary]:
 
 def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetail]:
     rpt = conn.execute(
-        """
+        f"""
         SELECT
+            {LICENSE_COLUMNS_SQL},
             rpt.best_strategy_id,
             rpt.final_test_primary_score,
             rpt.final_test_secondary_score,
@@ -302,6 +359,8 @@ def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetai
             ps.feature_selection
         FROM analysis_reports rpt
         LEFT JOIN preprocessing_strategies ps ON rpt.best_strategy_id = ps.id
+        JOIN analysis_runs ar ON ar.id = rpt.analysis_run_id
+        LEFT JOIN datasets d ON d.id = ar.dataset_id
         WHERE rpt.analysis_run_id = ?
         """,
         (run_id,),
@@ -342,6 +401,7 @@ def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetai
         selection_rationale=rpt["selection_rationale"],
         report_created_at=rpt["report_created_at"] or "",
         best_strategy=best_strategy,
+        **license_fields(rpt),
     )
 
 
@@ -356,7 +416,9 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     ).fetchone()
     memory = None
     if retrieval:
-        memory = _loads(retrieval["result_json"]) or {}
+        memory = redact_retrieval_names(
+            conn, row["user_id"], _loads(retrieval["result_json"]) or {}
+        )
         memory.update({"retrieval_id": retrieval["id"], "created_at": retrieval["created_at"]})
 
     research = None
@@ -367,12 +429,14 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
             research = _loads(job["research_json"])
             if research:
                 research.pop("events", None)
+                research.pop("file_path", None)
         events = fetch_events(conn, row["job_id"], 0, limit=1000)
     termination = row["termination_reason"] or row["run_termination_reason"]
     return {
         "dataset_id": row["dataset_id"],
         "dataset_source": row["dataset_source"],
         "source_dataset_id": row["source_dataset_id"],
+        **license_fields(row),
         "job_id": row["job_id"],
         "target_column": row["target_column"],
         "llm_mode": row["llm_mode"],
@@ -389,7 +453,7 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
 
 @router.get("/{run_id}/export")
 def export_run(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -439,7 +503,7 @@ def _filters(user_id, run_status, dataset_id, experiment_mode, q) -> tuple[str, 
         where_parts.append("ar.experiment_mode = ?")
         params.append(experiment_mode)
     if q:
-        where_parts.append("(d.name LIKE ? OR ar.user_request LIKE ?)")
+        where_parts.append(f"({VISIBLE_NAME_SQL} LIKE ? OR ar.user_request LIKE ?)")
         params += [f"%{q}%", f"%{q}%"]
     return " AND ".join(where_parts), params
 
@@ -447,7 +511,7 @@ def _filters(user_id, run_status, dataset_id, experiment_mode, q) -> tuple[str, 
 @router.get("/stats")
 def run_stats(
     run_status: Optional[str] = Query(None, alias="status"),
-    dataset_id: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
     experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
     q: Optional[str] = Query(None, max_length=100),
     current_user: dict       = Depends(get_current_user),
@@ -463,6 +527,7 @@ def run_stats(
                SUM(ar.status = 'failed')    AS failed,
                COUNT(DISTINCT ar.dataset_id) AS datasets
         FROM analysis_runs ar LEFT JOIN datasets d ON d.id = ar.dataset_id
+        LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id
         WHERE {where_sql}
         """,
         params,
@@ -471,7 +536,8 @@ def run_stats(
         r["experiment_mode"]: r["n"]
         for r in conn.execute(
             f"SELECT ar.experiment_mode, COUNT(*) AS n FROM analysis_runs ar "
-            f"LEFT JOIN datasets d ON d.id = ar.dataset_id WHERE {where_sql} GROUP BY ar.experiment_mode",
+            f"LEFT JOIN datasets d ON d.id = ar.dataset_id "
+            f"LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id WHERE {where_sql} GROUP BY ar.experiment_mode",
             params,
         ).fetchall()
     }
@@ -494,8 +560,8 @@ def run_stats(
 
 @router.get("/compare")
 def compare_runs(
-    dataset_id: Optional[int] = Query(None),
-    random_seed: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
+    random_seed: Optional[DbInt] = Query(None),
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -563,9 +629,9 @@ def compare_runs(
 @router.get("", response_model=list[RunSummary])
 def list_runs(
     limit:  int           = Query(20, ge=1, le=100),
-    offset: int           = Query(0,  ge=0),
+    offset: Offset        = 0,
     run_status: Optional[str] = Query(None, alias="status"),
-    dataset_id: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
     experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
     q: Optional[str] = Query(None, max_length=100),
     current_user: dict            = Depends(get_current_user),
@@ -589,7 +655,7 @@ def list_runs(
 
 @router.get("/{run_id}", response_model=RunDetail)
 def get_run(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
@@ -631,7 +697,7 @@ def get_run(
 
 @router.get("/{run_id}/attempts", response_model=list[AttemptSummary])
 def get_attempts(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -646,7 +712,7 @@ def get_attempts(
 
 @router.get("/{run_id}/report", response_model=ReportDetail)
 def get_report(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -662,3 +728,89 @@ def get_report(
             detail=f"Rapor henüz oluşturulmadı: run_id={run_id}",
         )
     return report
+
+
+# ---------------------------------------------------------------------------
+# FR-09 — İş sonuç raporu
+# ---------------------------------------------------------------------------
+
+def _run_result(conn: sqlite3.Connection, row: sqlite3.Row) -> RunResult:
+    attempts = _attempt_rows_to_list(conn.execute(_ATTEMPT_SELECT, (row["id"],)).fetchall())
+    report   = _fetch_report(conn, row["id"]) or ReportDetail()
+    counts: dict[str, int] = {}
+    for a in attempts:
+        counts[a.status] = counts.get(a.status, 0) + 1
+    task = row["task_type"]
+    return RunResult(
+        run_id=row["id"],
+        experiment_mode=row["experiment_mode"],
+        status=row["status"],
+        dataset_id=row["dataset_id"],
+        dataset_name=row["dataset_name"],
+        target_column=row["target_column"],
+        task_type=task,
+        random_seed=row["random_seed"],
+        selected_strategy=report.best_strategy,
+        selection_rationale=report.selection_rationale,
+        primary_metric=("macro_f1" if task == "classification" else "rmse") if task else None,
+        best_cv_score=report.cv_primary_score,
+        final_test_primary_score=report.final_test_primary_score,
+        final_test_secondary_score=report.final_test_secondary_score,
+        final_test_metrics=report.final_test_metrics_detail,
+        attempt_count=len(attempts),
+        attempt_status_counts=counts,
+        attempts=attempts,
+        llm_call_count=report.total_llm_calls,
+        provider_call_count=report.total_provider_calls,
+        duration_seconds=report.total_duration_seconds,
+        termination_reason=row["termination_reason"] or row["run_termination_reason"],
+        error_message=row["error_message"],
+        **license_fields(row),
+    )
+
+
+@results_router.get("/{job_id}", response_model=JobResult)
+def get_job_result(
+    job_id: str,
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """
+    İşin yapılandırılmış sonuç raporu: seçilen strateji ve gerekçesi, tüm
+    denemeler, nihai test skoru, LLM çağrısı, süre ve deneme sayısı.
+
+    Toplu (A/B/C/D) işlerde `results` her mod için bir bölüm içerir. İş henüz
+    bitmediyse `ready: false` döner ve bölümler kısmi olabilir.
+    Bilinmeyen veya başka kullanıcıya ait `job_id` için HTTP 404 döner.
+    """
+    from src.workflow.events import TERMINAL_JOB_STATUSES
+
+    job = conn.execute(
+        "SELECT * FROM async_jobs WHERE job_id = ? AND user_id = ?", (job_id, current_user["id"])
+    ).fetchone()
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"İş bulunamadı: job_id={job_id}",
+        )
+    rows = conn.execute(
+        f"{_RUN_SELECT} WHERE ar.job_id = ? AND ar.user_id = ? ORDER BY ar.id",
+        (job_id, current_user["id"]),
+    ).fetchall()
+    results   = [_run_result(conn, r) for r in rows]
+    durations = [r.duration_seconds for r in results if r.duration_seconds is not None]
+    return JobResult(
+        job_id=job["job_id"],
+        status=job["status"],
+        ready=job["status"] in TERMINAL_JOB_STATUSES,
+        job_type=job["job_type"],
+        experiment_mode=job["experiment_mode"],
+        error=job["error_message"],
+        termination_reason=job["termination_reason"],
+        created_at=job["created_at"],
+        completed_at=job["completed_at"],
+        llm_provider_calls=job["llm_calls_used"] or 0,
+        total_attempts=sum(r.attempt_count for r in results),
+        total_duration_seconds=round(sum(durations), 3) if durations else None,
+        results=results,
+    )

@@ -48,11 +48,11 @@ class AuthTest extends TestCase
     /** Build a fake JWT whose exp is $seconds from now. */
     private function makeFakeToken(int $seconds = 1800): string
     {
-        $header  = rtrim(strtr(base64_encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'])), '+/', '-_'), '=');
+        $header = rtrim(strtr(base64_encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'])), '+/', '-_'), '=');
         $payload = rtrim(strtr(base64_encode(json_encode([
-            'sub'     => 'test@test.com',
+            'sub' => 'test@test.com',
             'user_id' => 1,
-            'exp'     => now()->addSeconds($seconds)->timestamp,
+            'exp' => now()->addSeconds($seconds)->timestamp,
         ])), '+/', '-_'), '=');
 
         return "$header.$payload.fakesig";
@@ -174,8 +174,8 @@ class AuthTest extends TestCase
         });
 
         $this->post('/register', [
-            'email'                 => 'new@test.com',
-            'password'              => 'NewPass1!',
+            'email' => 'new@test.com',
+            'password' => 'NewPass1!',
             'password_confirmation' => 'NewPass1!',
         ])->assertRedirect('/dashboard');
 
@@ -189,11 +189,11 @@ class AuthTest extends TestCase
             ->andThrow($this->makeHttpException(409)));
 
         $this->post('/register', [
-            'email'                 => 'existing@test.com',
-            'password'              => 'Password1!',
+            'email' => 'existing@test.com',
+            'password' => 'Password1!',
             'password_confirmation' => 'Password1!',
         ])->assertRedirect()
-          ->assertSessionHas('error', 'Bu e-posta adresi zaten kayıtlı.');
+            ->assertSessionHas('error', 'Bu e-posta adresi zaten kayıtlı.');
     }
 
     // ---------------------------------------------------------------------------
@@ -203,10 +203,10 @@ class AuthTest extends TestCase
     public function test_logout_clears_all_session_keys(): void
     {
         $this->withSession([
-            'api_token'            => 'some.fake.token',
-            'user_email'           => 'user@test.com',
+            'api_token' => 'some.fake.token',
+            'user_email' => 'user@test.com',
             'api_token_expires_at' => now()->addMinutes(20)->timestamp,
-            'dev_auto_login'       => false,
+            'dev_auto_login' => false,
         ]);
 
         $this->post('/logout')->assertRedirect('/login');
@@ -227,10 +227,10 @@ class AuthTest extends TestCase
         $this->mockDevAutoLogin(function (MockInterface $m) use ($token) {
             $m->expects('attempt')->once()->andReturnUsing(function () use ($token) {
                 session([
-                    'api_token'            => $token,
-                    'user_email'           => 'dev@local.test',
+                    'api_token' => $token,
+                    'user_email' => 'dev@local.test',
                     'api_token_expires_at' => now()->addMinutes(29)->timestamp,
-                    'dev_auto_login'       => true,
+                    'dev_auto_login' => true,
                 ]);
 
                 return true;
@@ -296,8 +296,8 @@ class AuthTest extends TestCase
             ->expects('attempt')->once()->andReturn(false));
 
         $this->withSession([
-            'api_token'            => 'old.fake.token',
-            'user_email'           => 'user@test.com',
+            'api_token' => 'old.fake.token',
+            'user_email' => 'user@test.com',
             'api_token_expires_at' => now()->subMinutes(5)->timestamp,
         ]);
 
@@ -317,18 +317,18 @@ class AuthTest extends TestCase
         $this->mockDevAutoLogin(fn (MockInterface $m) => $m
             ->expects('attempt')->once()->andReturnUsing(function () use ($newToken) {
                 session([
-                    'api_token'            => $newToken,
-                    'user_email'           => 'dev@local.test',
+                    'api_token' => $newToken,
+                    'user_email' => 'dev@local.test',
                     'api_token_expires_at' => now()->addMinutes(29)->timestamp,
-                    'dev_auto_login'       => true,
+                    'dev_auto_login' => true,
                 ]);
 
                 return true;
             }));
 
         $this->withSession([
-            'api_token'            => 'old.fake.token',
-            'user_email'           => 'dev@local.test',
+            'api_token' => 'old.fake.token',
+            'user_email' => 'dev@local.test',
             'api_token_expires_at' => now()->subMinutes(5)->timestamp,
         ]);
 
@@ -344,9 +344,9 @@ class AuthTest extends TestCase
     public function test_extract_expiry_reads_jwt_exp_claim(): void
     {
         $expected = now()->addMinutes(30)->timestamp;
-        $header   = rtrim(strtr(base64_encode(json_encode(['alg' => 'HS256'])), '+/', '-_'), '=');
-        $payload  = rtrim(strtr(base64_encode(json_encode(['exp' => $expected])), '+/', '-_'), '=');
-        $token    = "$header.$payload.fakesig";
+        $header = rtrim(strtr(base64_encode(json_encode(['alg' => 'HS256'])), '+/', '-_'), '=');
+        $payload = rtrim(strtr(base64_encode(json_encode(['exp' => $expected])), '+/', '-_'), '=');
+        $token = "$header.$payload.fakesig";
 
         $this->assertSame($expected, DevAutoLoginService::extractExpiry($token));
     }

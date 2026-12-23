@@ -11,7 +11,9 @@ GET /memory/retrievals           — Bellek geri çağırma kayıtları (hit/mis
 Paylaşım politikası: Deneyim belleği, deneysel bilginin birikmesi amacıyla
 kullanıcılar arasında PAYLAŞILAN bir bilgi tabanıdır. Yalnızca toplu profil
 tanımlayıcıları, strateji parametreleri ve CV metrikleri saklanır; ham veri,
-satır değerleri ve held-out test sonuçları saklanmaz. Geri çağırma
+satır değerleri ve held-out test sonuçları saklanmaz. Başka kullanıcının
+yüklediği veri setinin adı, içerik hash'i ve hata metni gösterilmez; `q`
+araması da yalnızca kullanıcının görebildiği adlarda çalışır. Geri çağırma
 kayıtları (memory_retrievals) yalnızca ilgili analizin sahibine gösterilir.
 Silme işlevi yoktur.
 """
@@ -27,6 +29,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import DbInt, Offset
+from src.datasets.access import (
+    ACCESS_JOIN_SQL,
+    ACCESSIBLE_SQL,
+    VISIBLE_NAME_SQL,
+    redact_retrieval_names,
+)
 
 router = APIRouter(prefix="/memory", tags=["experience-memory"])
 
@@ -55,13 +64,24 @@ class MemoryEntry(BaseModel):
     feature_selection:      Optional[str] = None
 
 
+class TaskMemoryStats(BaseModel):
+    entries:          int
+    primary_metric:   str
+    higher_is_better: bool
+    avg_cv_score:     Optional[float] = None
+    best_cv_score:    Optional[float] = None
+
+
 class MemoryStats(BaseModel):
     total_entries:    int
     unique_profiles:  int
     classification:   int
     regression:       int
+    # Yalnızca sınıflandırma (macro F1). RMSE farklı ölçekte ve ters yönlüdür;
+    # regresyon değerleri by_task altındadır.
     avg_cv_score:     Optional[float] = None
     best_cv_score:    Optional[float] = None
+    by_task:          dict[str, TaskMemoryStats]
 
 
 # ---------------------------------------------------------------------------
@@ -85,8 +105,14 @@ def get_memory_stats(
                                                     AS classification,
             SUM(CASE WHEN problem_type = 'regression'     THEN 1 ELSE 0 END)
                                                     AS regression,
-            AVG(cv_score_avg)                       AS avg_cv_score,
-            MAX(cv_score_best)                      AS best_cv_score
+            AVG(CASE WHEN problem_type = 'classification' THEN cv_score_avg END)
+                                                    AS f1_avg,
+            MAX(CASE WHEN problem_type = 'classification' THEN cv_score_best END)
+                                                    AS f1_best,
+            AVG(CASE WHEN problem_type = 'regression' THEN cv_score_avg END)
+                                                    AS rmse_avg,
+            MIN(CASE WHEN problem_type = 'regression' THEN cv_score_best END)
+                                                    AS rmse_best
         FROM experience_memory
         """
     ).fetchone()
@@ -96,15 +122,25 @@ def get_memory_stats(
         unique_profiles=row["unique_profiles"] or 0,
         classification=row["classification"] or 0,
         regression=row["regression"] or 0,
-        avg_cv_score=row["avg_cv_score"],
-        best_cv_score=row["best_cv_score"],
+        avg_cv_score=row["f1_avg"],
+        best_cv_score=row["f1_best"],
+        by_task={
+            "classification": TaskMemoryStats(
+                entries=row["classification"] or 0, primary_metric="macro_f1", higher_is_better=True,
+                avg_cv_score=row["f1_avg"], best_cv_score=row["f1_best"],
+            ),
+            "regression": TaskMemoryStats(
+                entries=row["regression"] or 0, primary_metric="rmse", higher_is_better=False,
+                avg_cv_score=row["rmse_avg"], best_cv_score=row["rmse_best"],
+            ),
+        },
     )
 
 
 @router.get("", response_model=list[MemoryEntry])
 def list_memory(
     limit:        int            = Query(20, ge=1, le=100),
-    offset:       int            = Query(0,  ge=0),
+    offset:       Offset         = 0,
     problem_type: Optional[str]  = Query(None, pattern="^(classification|regression)$"),
     sort_by:      str            = Query("cv_score_avg", pattern="^(cv_score_avg|cv_score_best|attempt_count|last_updated_at)$"),
     current_user: dict           = Depends(get_current_user),
@@ -116,6 +152,9 @@ def list_memory(
     Filtreler:
       - `problem_type`: classification veya regression
       - `sort_by`: cv_score_avg | cv_score_best | attempt_count | last_updated_at
+
+    Skor sıralamasında en iyi kayıt öndedir (macro F1 azalan, RMSE artan). Filtre
+    yoksa iki metrik karşılaştırılmaz: önce sınıflandırma, sonra regresyon gelir.
     """
     where_parts: list[str] = []
     params: list = []
@@ -128,12 +167,14 @@ def list_memory(
     params += [limit, offset]
 
     _SAFE_SORT = {
-        "cv_score_avg":   "em.cv_score_avg DESC",
-        "cv_score_best":  "em.cv_score_best DESC",
+        "cv_score_avg":   "em.problem_type, CASE WHEN em.problem_type = 'regression' "
+                          "THEN em.cv_score_avg ELSE -em.cv_score_avg END, em.id",
+        "cv_score_best":  "em.problem_type, CASE WHEN em.problem_type = 'regression' "
+                          "THEN em.cv_score_best ELSE -em.cv_score_best END, em.id",
         "attempt_count":  "em.attempt_count DESC",
         "last_updated_at": "em.last_updated_at DESC",
     }
-    order_sql = _SAFE_SORT.get(sort_by, "em.cv_score_avg DESC")
+    order_sql = _SAFE_SORT[sort_by]
 
     rows = conn.execute(
         f"""
@@ -196,8 +237,23 @@ def list_memory(
 # Yapılandırılmış deneyimler (memory_experiences)
 # ---------------------------------------------------------------------------
 
-def _exp_row(r) -> dict:
+_EXPERIENCE_FROM = (
+    f"FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id {ACCESS_JOIN_SQL}"
+)
+_EXPERIENCE_SELECT = (
+    f"SELECT me.*, {VISIBLE_NAME_SQL} AS dataset_name, d.source AS dataset_source, "
+    f"{ACCESSIBLE_SQL} AS dataset_accessible {_EXPERIENCE_FROM}"
+)
+
+
+def _exp_row(r, user_id: int) -> dict:
     item = dict(r)
+    if not item.pop("dataset_accessible"):
+        # Hash içerik doğrulamaya, hata metni satır değeri sızmasına yol açabilir.
+        item["dataset_hash"] = None
+        item["failure_reason"] = None
+    if item["user_id"] != user_id:
+        item["user_id"] = None
     for key in ("profile_fingerprint", "characteristics", "strategy_json"):
         try:
             item[key] = json.loads(item[key]) if item.get(key) else None
@@ -256,7 +312,7 @@ def experience_stats(
 @router.get("/experiences")
 def list_experiences(
     limit:     int           = Query(25, ge=1, le=100),
-    offset:    int           = Query(0, ge=0),
+    offset:    Offset        = 0,
     task_type: Optional[str] = Query(None, pattern="^(classification|regression)$"),
     status:    Optional[str] = Query(None, pattern="^(success|failed|invalid|rejected|failure)$"),
     q:         Optional[str] = Query(None, max_length=100),
@@ -275,44 +331,35 @@ def list_experiences(
         where.append("me.status = ?")
         params.append(status)
     if q:
-        where.append("(d.name LIKE ? OR me.strategy_json LIKE ?)")
+        where.append(f"({VISIBLE_NAME_SQL} LIKE ? OR me.strategy_json LIKE ?)")
         params += [f"%{q}%", f"%{q}%"]
     if best_only:
         where.append("me.is_best_in_run = 1")
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
     total = conn.execute(
-        f"SELECT COUNT(*) FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id {where_sql}",
-        params,
+        f"SELECT COUNT(*) {_EXPERIENCE_FROM} {where_sql}",
+        [current_user["id"], *params],
     ).fetchone()[0]
     rows = conn.execute(
-        f"""
-        SELECT me.*, d.name AS dataset_name, d.source AS dataset_source
-        FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id
-        {where_sql}
-        ORDER BY me.id DESC LIMIT ? OFFSET ?
-        """,
-        params + [limit, offset],
+        f"{_EXPERIENCE_SELECT} {where_sql} ORDER BY me.id DESC LIMIT ? OFFSET ?",
+        [current_user["id"], *params, limit, offset],
     ).fetchall()
-    return {"total": total, "items": [_exp_row(r) for r in rows]}
+    return {"total": total, "items": [_exp_row(r, current_user["id"]) for r in rows]}
 
 
 @router.get("/experiences/{experience_id}")
 def get_experience(
-    experience_id: int,
+    experience_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
     row = conn.execute(
-        """
-        SELECT me.*, d.name AS dataset_name, d.source AS dataset_source
-        FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id
-        WHERE me.id = ?
-        """,
-        (experience_id,),
+        f"{_EXPERIENCE_SELECT} WHERE me.id = ?",
+        (current_user["id"], experience_id),
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Deneyim bulunamadı.")
-    item = _exp_row(row)
+    item = _exp_row(row, current_user["id"])
     # Bu deneyimi geri çağıran (kullanıcıya ait) analizler
     used_by = []
     for r in conn.execute(
@@ -335,23 +382,24 @@ def get_experience(
 
 @router.get("/retrievals")
 def list_retrievals(
-    run_id: Optional[int] = None,
+    run_id: Optional[DbInt] = None,
     limit: int = Query(20, ge=1, le=100),
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
     """Kullanıcının analizlerine ait bellek geri çağırma kayıtları."""
-    params: list = [current_user["id"]]
+    params: list = [current_user["id"], current_user["id"]]
     where = "ar.user_id = ?"
     if run_id is not None:
         where += " AND mr.analysis_run_id = ?"
         params.append(run_id)
     rows = conn.execute(
         f"""
-        SELECT mr.*, d.name AS dataset_name
+        SELECT mr.*, {VISIBLE_NAME_SQL} AS dataset_name
         FROM memory_retrievals mr
         JOIN analysis_runs ar ON ar.id = mr.analysis_run_id
         LEFT JOIN datasets d ON d.id = ar.dataset_id
+        {ACCESS_JOIN_SQL}
         WHERE {where} ORDER BY mr.id DESC LIMIT ?
         """,
         params + [limit],
@@ -360,6 +408,8 @@ def list_retrievals(
     for r in rows:
         item = dict(r)
         item["hit"] = bool(item["hit"])
-        item["result"] = json.loads(item.pop("result_json"))
+        item["result"] = redact_retrieval_names(
+            conn, current_user["id"], json.loads(item.pop("result_json"))
+        )
         out.append(item)
     return out

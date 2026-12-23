@@ -1,0 +1,18 @@
+# ============================================================
+# Akademik deney ve notebook bağımlılıkları (EXP-01..03)
+# Kullanım: pip install -r requirements-experiments.txt
+# ============================================================
+
+-r requirements.txt
+
+# Grafik
+matplotlib==3.11.2
+
+# Notebook çalıştırma
+nbformat==5.11.1
+nbconvert==7.18.0
+nbclient==0.11.0
+ipykernel==7.4.0
+
+# İstatistik ve ARFF okuma (scikit-learn / openml ile de gelir; sürüm sabitlenir)
+scipy==1.18.1

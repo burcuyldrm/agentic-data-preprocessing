@@ -1,0 +1,63 @@
+# Tek komutla kurulum: docker compose up --build
+# Ayrıntılar: docs/docker-kurulum.md
+
+x-ortak: &ortak
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [adi]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  backend:
+    <<: *ortak
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    # .env isteğe bağlıdır; yoksa LLM sağlayıcısı 'stub' olur ve SECRET_KEY üretilir.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Yerel .env'deki göreli yollar kapsayıcıda geçerli değildir; her zaman volume.
+      DB_PATH: /data/db/agentic_preprocessing.db
+      UPLOAD_DIR: /data/datasets/uploads
+      RESEARCH_STORAGE_DIR: /data/datasets/research
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:${FRONTEND_PORT:-8090},http://127.0.0.1:${FRONTEND_PORT:-8090}}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - backend-db:/data/db
+      - backend-datasets:/data/datasets
+
+  frontend:
+    <<: *ortak
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+    # Backend'in .env dosyası (LLM anahtarı vb.) buraya bilerek verilmez.
+    environment:
+      APP_NAME: ${APP_NAME:-ADI Platform}
+      APP_KEY: ${APP_KEY:-}
+      APP_URL: ${APP_URL:-http://localhost:${FRONTEND_PORT:-8090}}
+      API_BASE_URL: http://backend:8000
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8090}:8080"
+    volumes:
+      - frontend-storage:/app/storage
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  adi:
+
+volumes:
+  backend-db:
+  backend-datasets:
+  frontend-storage:

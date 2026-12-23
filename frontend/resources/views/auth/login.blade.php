@@ -42,7 +42,7 @@
                     <h1 class="text-4xl font-bold text-gray-900 leading-tight">Veri Analizi,<br>Yapay Zekâ ile</h1>
                 </div>
                 <p class="text-gray-500 text-base leading-relaxed max-w-lg">
-                    Çok Ajanlı Demokratik Veri Analizi ve Ön İşleme Sistemi — Yapay Zekâ ve Veri Mühendisliği Tasarımı
+                    Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi — Yapay Zekâ ve Veri Mühendisliği Tasarımı
                 </p>
             </div>
 
@@ -97,44 +97,18 @@
                     Deterministik orkestratör mimarisi ile A/B/C/D deney tasarımı ve tekrarlanabilir sonuçlar.
                 </p>
             </div>
-
-            {{-- Code snippet --}}
-            <div class="mt-auto">
-                <div class="bg-gray-900 rounded-xl p-4 border border-gray-800 font-mono text-xs leading-relaxed">
-                    <div class="flex items-center gap-1.5 mb-3">
-                        <div class="w-2.5 h-2.5 rounded-full bg-red-500/70"></div>
-                        <div class="w-2.5 h-2.5 rounded-full bg-amber-500/70"></div>
-                        <div class="w-2.5 h-2.5 rounded-full bg-green-500/70"></div>
-                        <span class="text-gray-600 ml-2 text-[10px]">pipeline.py</span>
-                    </div>
-                    <div class="text-gray-500 mb-1"><span style="color:#546e7a"># ADI Deterministic Pipeline</span></div>
-                    <div>
-                        <span style="color:#82aaff">AutoPreprocessingPipeline</span>
-                        <span class="text-gray-400">.</span>
-                        <span style="color:#82aaff">fit_transform</span>
-                        <span class="text-gray-400">(</span>
-                    </div>
-                    <div class="ml-4">
-                        <span style="color:#f78c6c">dataset</span><span class="text-gray-400">=</span><span style="color:#c3e88d">X_train</span><span class="text-gray-400">,</span>
-                    </div>
-                    <div class="ml-4">
-                        <span style="color:#f78c6c">target</span><span class="text-gray-400">=</span><span style="color:#c3e88d">"survived"</span><span class="text-gray-400">,</span>
-                    </div>
-                    <div class="ml-4">
-                        <span style="color:#f78c6c">mode</span><span class="text-gray-400">=</span><span style="color:#c3e88d">"D"</span><span class="text-gray-400">,</span>
-                    </div>
-                    <div class="ml-4">
-                        <span style="color:#f78c6c">seed</span><span class="text-gray-400">=</span><span style="color:#c3e88d">42</span>
-                    </div>
-                    <div><span class="text-gray-400">)</span></div>
-                </div>
-            </div>
         </div>
     </div>
 
     {{-- RIGHT PANEL — form --}}
-    <div class="flex-1 bg-white flex items-center justify-center px-8 py-12">
+    <div class="flex-1 bg-white flex items-center justify-center px-5 sm:px-8 py-8 lg:py-12">
         <div class="w-full max-w-sm">
+
+            {{-- Project name (the info panel is hidden on small screens) --}}
+            <div class="lg:hidden mb-6">
+                <div class="text-gray-900 font-bold text-sm">ADI Platform</div>
+                <p class="text-xs text-gray-500 mt-0.5">Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi</p>
+            </div>
 
             {{-- Tab switcher --}}
             <div class="flex border border-gray-200 rounded-xl p-1 mb-8 bg-gray-50">
@@ -149,15 +123,19 @@
             </div>
 
             <h2 class="text-2xl font-bold text-gray-900 mb-1.5">Araştırmacı Girişi</h2>
-            <p class="text-sm text-gray-500 mb-8">Yapay Zekâ ve Veri Mühendisliği Tasarımı — kurumsal erişim.</p>
+            <p class="text-sm text-gray-500 mb-8">Yapay Zekâ ve Veri Mühendisliği Tasarımı.</p>
 
             @if(session('error'))
-            <div class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5">
+            <div class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5" role="alert">
                 <svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                 </svg>
                 <p class="text-sm text-red-700">{{ session('error') }}</p>
             </div>
+            @endif
+
+            @if(session('success'))
+            <div class="mb-5 p-3.5 bg-green-50 border border-green-200 rounded-xl text-sm text-green-700" role="status">{{ session('success') }}</div>
             @endif
 
             @if(!empty($devAutoLoginAvailable))
@@ -178,9 +156,9 @@
 
                 <div>
                     <label for="email" class="block text-sm font-semibold text-gray-800 mb-1.5">
-                        Kurumsal / Akademik E-posta
+                        E-posta
                     </label>
-                    <input type="email" id="email" name="email" value="{{ old('email') }}" required autofocus
+                    <input type="email" id="email" name="email" autocomplete="email" value="{{ old('email') }}" required autofocus
                         class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 placeholder-gray-400 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors @error('email') border-red-400 @enderror"
                         placeholder="isim@firat.edu.tr">
                     @error('email')
@@ -190,19 +168,12 @@
 
                 <div>
                     <label for="password" class="block text-sm font-semibold text-gray-800 mb-1.5">Parola</label>
-                    <input type="password" id="password" name="password" required
+                    <input type="password" id="password" name="password" autocomplete="current-password" required
                         class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 placeholder-gray-400 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors @error('password') border-red-400 @enderror"
                         placeholder="••••••••">
                     @error('password')
                     <p class="mt-1.5 text-xs text-red-600">{{ $message }}</p>
                     @enderror
-                </div>
-
-                <div>
-                    <label class="block text-sm font-semibold text-gray-800 mb-1.5">Lab / Kurum</label>
-                    <div class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-400 bg-gray-50">
-                        Fırat Üniversitesi Araştırma Laboratuvarı
-                    </div>
                 </div>
 
                 <button type="submit"

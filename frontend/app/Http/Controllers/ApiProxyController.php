@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use App\Support\ApiError;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
@@ -142,7 +143,7 @@ class ApiProxyController extends Controller
         if ($request->query('format') === 'csv') {
             $rows = [['attempt', 'status', 'decision_source', 'imputation_numeric', 'imputation_categorical',
                 'scaling_method', 'encoding_method', 'outlier_handling', 'feature_selection',
-                'cv_primary_score', 'cv_secondary_score', 'cv_primary_std', 'duration_seconds', 'rationale']];
+                'cv_primary_score', 'cv_secondary_score', 'cv_primary_std', 'duration_seconds', 'rationale', 'error_message']];
             foreach ($data['attempts'] ?? [] as $attempt) {
                 $rows[] = [
                     $attempt['attempt_number'] ?? '', $attempt['status'] ?? '', $attempt['decision_source'] ?? '',
@@ -150,13 +151,14 @@ class ApiProxyController extends Controller
                     $attempt['scaling_method'] ?? '', $attempt['encoding_method'] ?? '',
                     $attempt['outlier_handling'] ?? '', $attempt['feature_selection'] ?? '',
                     $attempt['cv_primary_score'] ?? '', $attempt['cv_secondary_score'] ?? '',
-                    $attempt['cv_primary_std'] ?? '', $attempt['duration_seconds'] ?? '',
-                    $attempt['rationale'] ?? '',
+                    $attempt['cv_scores_detail']['std'] ?? $attempt['cv_primary_std'] ?? '', $attempt['duration_seconds'] ?? '',
+                    $attempt['rationale'] ?? '', $attempt['error_message'] ?? '',
                 ];
             }
             $handle = fopen('php://temp', 'r+');
+            fwrite($handle, "\xEF\xBB\xBF"); // UTF-8 BOM: Excel shows Turkish characters correctly
             foreach ($rows as $row) {
-                fputcsv($handle, $row);
+                fputcsv($handle, array_map($this->csvCell(...), $row), escape: '');
             }
             rewind($handle);
             $csv = stream_get_contents($handle);
@@ -171,6 +173,14 @@ class ApiProxyController extends Controller
         return response()->json($data, 200, [
             'Content-Disposition' => "attachment; filename=\"adi-analysis-{$runId}.json\"",
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * Free text (e.g. an LLM rationale) must not be evaluated as a spreadsheet formula.
+     */
+    protected function csvCell(mixed $value): mixed
+    {
+        return is_string($value) && ! is_numeric($value) && preg_match('/^[=+\-@\t\r]/', $value) ? "'".$value : $value;
     }
 
     /**
@@ -196,17 +206,18 @@ class ApiProxyController extends Controller
 
         if ($e instanceof RequestException) {
             $status = $e->response->status();
-            $detail = $e->response->json('detail');
-            if (is_array($detail)) {
-                $detail = collect($detail)->map(fn ($d) => is_array($d) ? ($d['msg'] ?? '') : (string) $d)->implode('; ');
-            }
-            if ($status === 401) {
-                session()->forget(['api_token', 'user_email', 'api_token_expires_at']);
+            if ($status === 429) {
+                $seconds = ApiError::retryAfter($e);
+
+                return response()->json(
+                    ['error' => ApiError::rateLimitMessage($e), 'retry_after' => $seconds],
+                    429,
+                    $seconds ? ['Retry-After' => $seconds] : [],
+                );
             }
 
             return response()->json([
-                'error' => $detail ?: 'Backend isteği başarısız oldu (HTTP '.$status.').',
-                'auth_required' => $status === 401,
+                'error' => ApiError::detail($e) ?? 'Backend isteği başarısız oldu (HTTP '.$status.').',
             ], $status);
         }
 

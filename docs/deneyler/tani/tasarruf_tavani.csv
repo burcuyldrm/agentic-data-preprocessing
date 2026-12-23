@@ -1,0 +1,5 @@
+scenario,measure,c_mean,max_saving,datasets_with_room,best_possible_p
+yalnızca bellek isabeti olan koşular,c_to_best,2.24,0.9,5,0.03125
+yalnızca bellek isabeti olan koşular,c_attempts,3.78,0.52,4,0.0625
+bütün koşular (isabet %100 olsaydı),c_to_best,2.24,1.24,9,0.001953125
+bütün koşular (isabet %100 olsaydı),c_attempts,3.78,0.78,8,0.00390625

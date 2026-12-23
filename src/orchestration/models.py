@@ -23,6 +23,7 @@ class AttemptRecord:
     rationale:          Optional[str] = None
     feedback:           Optional[dict] = None  # Evaluation Agent yapılandırılmış geri bildirimi
     n_cv_splits:        Optional[int] = None
+    llm_usage:          Optional[dict] = None  # yalnızca gerçek sağlayıcı: çağrı, önbellek, fallback, token
 
 
 @dataclass
@@ -44,3 +45,5 @@ class AnalysisResult:
     dataset_id:          Optional[int] = None
     memory:              Optional[dict] = None  # Mod D geri çağırma özeti (hit/miss)
     selection_rationale: Optional[str] = None
+    llm_cache_hits:      int  = 0   # önbellekten karşılanan istekler (provider_calls'a dahil DEĞİL)
+    llm_token_usage:     Optional[dict] = None  # sağlayıcının bildirdiği token toplamları

@@ -135,19 +135,19 @@ def _seed_strategy(conn: sqlite3.Connection) -> int:
 class TestAuthGuard:
     def test_list_runs_no_token(self, client):
         resp = client.get("/analysis/runs")
-        assert resp.status_code == 403   # HTTPBearer returns 403 when no credentials
+        assert resp.status_code == 401
 
     def test_get_run_no_token(self, client):
         resp = client.get("/analysis/runs/1")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_get_attempts_no_token(self, client):
         resp = client.get("/analysis/runs/1/attempts")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_get_report_no_token(self, client):
         resp = client.get("/analysis/runs/1/report")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
 
 # ---------------------------------------------------------------------------

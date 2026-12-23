@@ -29,6 +29,7 @@ from typing import Optional
 
 from src.core.hashing import compute_strategy_signature
 from src.core.utils import utc_now
+from src.datasets.access import ACCESS_JOIN_SQL, VISIBLE_NAME_SQL
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +262,7 @@ def retrieve_similar_experiences(
     *,
     exclude_dataset_id: Optional[int],
     exclude_dataset_hash: Optional[str],
+    user_id: Optional[int] = None,
     threshold: float = DEFAULT_THRESHOLD,
     top_k: int = DEFAULT_TOP_K,
 ) -> RetrievalResult:
@@ -276,14 +278,15 @@ def retrieve_similar_experiences(
       6. Benzer veri setlerinde başarısız olan stratejileri kaçınma listesine ekle.
     """
     rows = conn.execute(
-        """
-        SELECT me.*, d.name AS dataset_name
+        f"""
+        SELECT me.*, {VISIBLE_NAME_SQL} AS dataset_name
         FROM memory_experiences me
         LEFT JOIN datasets d ON d.id = me.dataset_id
+        {ACCESS_JOIN_SQL}
         WHERE me.task_type = ? AND me.protocol_version = ?
         ORDER BY me.analysis_run_id, me.attempt_number
         """,
-        (task_type, PROTOCOL_VERSION),
+        (user_id, task_type, PROTOCOL_VERSION),
     ).fetchall()
 
     excluded = {"same_dataset": 0, "same_content_hash": 0, "corrupted": 0}

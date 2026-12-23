@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class ResearchIntent(BaseModel):
@@ -48,6 +48,36 @@ class DatasetCandidate(BaseModel):
     reported_task_type: Optional[str] = None
     score: float = 0.0
     default_target: Optional[str] = None
+    # Kaynak metadata'sında yoksa None kalır; hiçbir değer tahmin edilmez.
+    license: Optional[str] = None
+    # Lisansın okunduğu kaynak adresi (lisans bilinmiyorsa anlam taşımaz).
+    license_source: Optional[str] = None
+    # not_fetched: ayrıntı istenmedi | fetched: alındı | unavailable: kaynak yanıt vermedi
+    metadata_status: Literal["not_fetched", "fetched", "unavailable"] = "not_fetched"
+
+    @computed_field
+    @property
+    def license_status(self) -> Literal["known", "unknown"]:
+        return "known" if self.license else "unknown"
+
+    @computed_field
+    @property
+    def target_status(self) -> Literal["known", "unknown"]:
+        return "known" if self.default_target else "unknown"
+
+    @computed_field
+    @property
+    def size_status(self) -> Literal["known", "partial", "unknown"]:
+        known = (self.row_count is not None) + (self.feature_count is not None)
+        return ("unknown", "partial", "known")[known]
+
+    @computed_field
+    @property
+    def source_url(self) -> str:
+        """Adayın resmi kaynak sayfası (HTTPS)."""
+        if self.source == "openml":
+            return f"https://www.openml.org/d/{self.source_id}"
+        return f"https://archive.ics.uci.edu/dataset/{self.source_id}"
 
 
 class ResearchResult(BaseModel):
@@ -61,7 +91,14 @@ class ResearchResult(BaseModel):
     file_path: Optional[str] = None
     row_count: Optional[int] = None
     column_count: Optional[int] = None
+    # Yalnızca kaynağın bildirdiği lisans; bilinmiyorsa None / "unknown".
+    license: Optional[str] = None
+    license_status: Literal["known", "unknown"] = "unknown"
+    license_source: Optional[str] = None
+    source_url: Optional[str] = None
     suggested_target: Optional[str] = None
+    # Aynı içerik (SHA-256) daha önce kayıtlıysa True; dataset_id mevcut kayıttır.
+    already_registered: bool = False
     events: list[str] = Field(default_factory=list)
     error: Optional[str] = None
     # FR-02: Keşfedilen tüm adaylar (sıralanmış)

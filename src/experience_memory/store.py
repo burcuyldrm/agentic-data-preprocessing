@@ -76,7 +76,9 @@ def update_experience_memory(
         old_n   = existing["attempt_count"]
         new_n   = old_n + 1
         new_avg = (existing["cv_score_avg"] * old_n + cv_score) / new_n
-        new_best = max(existing["cv_score_best"], cv_score)
+        # Regresyonda birincil metrik RMSE'dir: düşük olan iyidir.
+        better   = min if problem_type == "regression" else max
+        new_best = better(existing["cv_score_best"], cv_score)
         new_success = existing["success_count"] + (1 if is_success else 0)
 
         old_dur = existing["avg_duration_seconds"]
@@ -210,7 +212,12 @@ def safe_record_attempt(
     try:
         attempt_id = save_evaluation_attempt(conn, run_id, strategy_id, attempt_data)
 
-        cv_score   = attempt_data.get("cv_primary_score") or 0.0
+        cv_score   = attempt_data.get("cv_primary_score")
+        if cv_score is None:
+            # Skoru olmayan başarısız deneme ortalamaya 0.0 olarak girmez
+            # (regresyonda 0.0 "kusursuz" RMSE demektir); evaluation_attempts
+            # ve memory_experiences başarısızlığı zaten kaydeder.
+            return attempt_id
         duration   = attempt_data.get("duration_seconds")
         is_success = attempt_data.get("status") == "success"
 

@@ -7,6 +7,7 @@ create_llm_client, OpenAILLMClient retry/fallback, GeminiLLMClient davranışlar
 
 import json
 import threading
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -157,11 +158,16 @@ class TestLLMConfigFromEnv:
             config = LLMConfig.from_env()
             assert config.fallback_enabled is True, f"{val!r} için başarısız"
 
-    def test_fallback_false_by_default(self, monkeypatch):
+    def test_fallback_true_by_default(self, monkeypatch):
+        """#12: LLM yanıt vermediğinde fallback otomatik devreye girmelidir (varsayılan açık)."""
         monkeypatch.delenv("LLM_PROVIDER", raising=False)
         monkeypatch.delenv("LLM_FALLBACK_ENABLED", raising=False)
-        config = LLMConfig.from_env()
-        assert config.fallback_enabled is False
+        assert LLMConfig.from_env().fallback_enabled is True
+
+    def test_fallback_can_be_disabled(self, monkeypatch):
+        monkeypatch.delenv("LLM_PROVIDER", raising=False)
+        monkeypatch.setenv("LLM_FALLBACK_ENABLED", "false")
+        assert LLMConfig.from_env().fallback_enabled is False
 
     def test_base_url_passthrough(self, monkeypatch):
         monkeypatch.setenv("LLM_PROVIDER", "openai")
@@ -764,7 +770,8 @@ def _make_gemini_client(timeout: float = 30.0) -> GeminiLLMClient:
     Constructor sonrası _client ve _errors MagicMock ile değiştirilir.
     max_retries=0 ile oluşturulur; hata senaryolarında time.sleep çağrısını önler.
     """
-    cfg = LLMConfig(provider="gemini", api_key="fake-key", timeout_seconds=timeout, max_retries=0)
+    cfg = LLMConfig(provider="gemini", api_key="fake-key", timeout_seconds=timeout, max_retries=0,
+                    fallback_enabled=False)  # bu yardımcı fallback'siz davranışı sınar
     with patch("google.genai.Client"), \
          patch("google.genai.types.HttpOptions"), \
          patch("google.genai.types.HttpRetryOptions"):
@@ -944,6 +951,62 @@ class TestGeminiLLMClientRetry:
         with patch("time.sleep"):
             result = client.suggest_strategy(_PROFILE, "classification", set(), 1)
         assert result is not None
+
+    def test_real_sdk_errors_are_classified_by_code(self):
+        """Gerçek SDK hataları: 5xx/429 yinelenir, 400/404 yinelenmez; neden gerçek kodu taşır."""
+        from google.genai import errors as sdk_errors
+
+        cases = [
+            (sdk_errors.ServerError, 503, "UNAVAILABLE", 2, "server_error_503"),
+            (sdk_errors.ServerError, 500, "INTERNAL", 2, "server_error_500"),
+            (sdk_errors.ClientError, 429, "RESOURCE_EXHAUSTED", 2, "client_error_429"),
+            (sdk_errors.ClientError, 400, "INVALID_ARGUMENT", 1, "client_error_400"),
+            (sdk_errors.ClientError, 404, "NOT_FOUND", 1, "client_error_404"),
+        ]
+        for cls, code, status, expected_calls, reason in cases:
+            client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+            client._errors = sdk_errors
+            underlying.models.generate_content.side_effect = cls(
+                code, {"error": {"code": code, "status": status, "message": "x"}}
+            )
+            with patch("time.sleep"):
+                assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is None
+            assert underlying.models.generate_content.call_count == expected_calls, code
+            assert client.last_call_error_reason == reason
+
+    def test_transport_errors_are_retried(self):
+        """SDK, zaman aşımı ve bağlantı hatalarını ham httpx/httpx2 sınıflarıyla iletir."""
+        import httpx
+        import httpx2
+        from google.genai import errors as sdk_errors
+
+        cases = [
+            (httpx2.ReadTimeout("x"), "timeout"),
+            (httpx.ReadTimeout("x"), "timeout"),
+            (httpx2.ConnectError("x"), "connection_error"),
+        ]
+        for exc, reason in cases:
+            client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+            client._errors = sdk_errors
+            underlying.models.generate_content.side_effect = exc
+            with patch("time.sleep"):
+                assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is None
+            assert underlying.models.generate_content.call_count == 2
+            assert client.last_call_error_reason == reason
+
+    def test_retry_after_header_is_read_from_sdk_response(self):
+        from google.genai import errors as sdk_errors
+
+        client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+        client._errors = sdk_errors
+        response = MagicMock(headers={"retry-after": "7"})
+        ok_msg   = MagicMock(); ok_msg.text = _VALID_STRATEGY_JSON
+        underlying.models.generate_content.side_effect = [
+            sdk_errors.ClientError(429, {"error": {"code": 429}}, response), ok_msg,
+        ]
+        with patch("time.sleep") as sleep:
+            assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is not None
+        sleep.assert_called_once_with(7.0)
 
     def test_client_error_401_raises_config_error(self):
         client, mock_errors, mock_underlying = self._make_retrying_client(
@@ -1296,6 +1359,43 @@ class TestGeminiExtractResearchIntent:
         assert result["task_type"] == "classification"
         assert "heart" in result["keywords"]
         assert result["domain"] == "medical"
+
+    @staticmethod
+    def _failing_client(max_retries, side_effect):
+        client = _make_gemini_client()
+        client._errors.ClientError = type("ClientError", (Exception,), {})
+        client._errors.ServerError = type("ServerError", (Exception,), {})
+        client._config = replace(client._config, max_retries=max_retries)
+        client._client.models.generate_content.side_effect = side_effect(client)
+        return client
+
+    def test_transient_error_is_retried(self):
+        ok = MagicMock(text=json.dumps({"task_type": "classification", "keywords": ["heart"]}))
+        client = self._failing_client(4, lambda c: [c._errors.ServerError("503"), ok])
+        client.begin_session(4)
+        with patch("src.llm_client.time.sleep"):
+            result = client.extract_research_intent("heart disease")
+        assert result is not None and result["keywords"] == ["heart"]
+        assert client._client.models.generate_content.call_count == 2
+
+    @pytest.mark.parametrize("max_retries,budget,calls", [(0, 4, 1), (2, 4, 3), (9, 4, 4)])
+    def test_retries_stop_at_limit_and_budget(self, max_retries, budget, calls):
+        client = self._failing_client(max_retries, lambda c: c._errors.ServerError("503"))
+        client.begin_session(budget)
+        with patch("src.llm_client.time.sleep"):
+            assert client.extract_research_intent("heart disease") is None
+        assert client._client.models.generate_content.call_count == calls
+        assert client.last_call_error_reason == "server_error_503"
+
+    def test_request_error_is_not_retried(self):
+        def bad_request(c):
+            exc = c._errors.ClientError("400")
+            exc.code = 400
+            return exc
+        client = self._failing_client(4, bad_request)
+        client.begin_session(4)
+        assert client.extract_research_intent("heart disease") is None
+        assert client._client.models.generate_content.call_count == 1
 
     def test_budget_exhausted_returns_none(self):
         client = _make_gemini_client()

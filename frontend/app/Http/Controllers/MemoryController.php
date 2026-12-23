@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use App\Support\ApiError;
 use Illuminate\View\View;
 
 class MemoryController extends Controller
@@ -19,8 +20,8 @@ class MemoryController extends Controller
 
         try {
             $stats = $this->api->getExperienceStats();
-        } catch (\Throwable) {
-            $error = 'Deneyim belleği alınamadı. Backend servisi çalışıyor mu?';
+        } catch (\Throwable $e) {
+            $error = ApiError::message($e, 'Deneyim belleği alınamadı.');
         }
 
         return view('memory.index', compact('stats', 'error'));

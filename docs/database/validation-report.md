@@ -1,5 +1,7 @@
 # Veritabanı Doğrulama Raporu
 
+> **Tarihsel kayıt.** İlk şemaya (8 tablo) aittir. Sonradan eklenen tabloları kapsamaz; güncel şema için [veri sözlüğüne](data-dictionary.md) bakın.
+
 **Şema:** `docs/database/schema.sql`  
 **Test tarihi:** 2026-11-05  
 **SQLite sürümü:** 3.43.x  

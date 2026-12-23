@@ -7,7 +7,7 @@
 @section('content')
 
 @if($error)
-<div class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{{ $error }}</div>
+<div class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700" role="alert">{{ $error }}</div>
 @endif
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
@@ -49,7 +49,7 @@
             <div class="flex justify-between"><dt class="text-gray-500">Zaman aşımı</dt><dd>{{ $status['llm']['timeout_seconds'] ?? '—' }} sn</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Uygulama tekrar denemesi</dt><dd>{{ $status['llm']['max_retries'] ?? '—' }}</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-gray-500">SDK tekrar denemesi</dt><dd class="text-right">{{ $status['llm']['sdk_automatic_retries'] ?? '—' }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">İş akışı bütçesi</dt><dd>{{ $status['llm']['workflow_call_budget'] ?? '—' }} çağrı (araştırma ≤ {{ $status['llm']['research_call_budget'] ?? 2 }})</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">İş akışı bütçesi</dt><dd>{{ $status['llm']['workflow_call_budget'] ?? '—' }} çağrı (araştırma ≤ {{ $status['llm']['research_call_budget'] ?? '—' }})</dd></div>
         </dl>
         <p class="text-[10px] text-gray-400 mt-3">{{ $status['llm']['note'] ?? '' }}</p>
     </div>
@@ -59,14 +59,14 @@
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <div class="card overflow-hidden">
         <div class="px-5 py-3 border-b border-gray-100"><h2 class="text-sm font-semibold text-gray-900">Ajanlar</h2></div>
-        <table class="w-full text-xs">
+        <div class="overflow-x-auto"><table class="w-full text-xs">
             <thead class="bg-gray-50 text-gray-500"><tr><th class="px-4 py-2 text-left">Ajan</th><th class="px-4 py-2 text-left">LLM kullanımı</th><th class="px-4 py-2 text-left">Deterministik araçlar</th></tr></thead>
             <tbody class="divide-y divide-gray-50">
                 @foreach($status['agents'] as $agent)
                 <tr><td class="px-4 py-2 font-medium">{{ $agent['name'] }}</td><td class="px-4 py-2 text-gray-600">{{ $agent['llm'] }}</td><td class="px-4 py-2 text-gray-600">{{ $agent['tools'] }}</td></tr>
                 @endforeach
             </tbody>
-        </table>
+        </table></div>
         <div class="px-5 py-3 border-t border-gray-100 text-[11px] text-gray-500">
             İş akışı: en fazla {{ $status['workflow']['max_attempts'] }} deneme, {{ $status['workflow']['early_stopping_non_improving'] }} iyileşmeyen denemede erken durdurma, süre sınırı {{ (int) $status['workflow']['deadline_seconds'] }} sn, protokol <span class="font-mono">{{ $status['workflow']['protocol_version'] }}</span>.
         </div>
@@ -75,23 +75,23 @@
     <div class="space-y-6">
         <div class="card overflow-hidden">
             <div class="px-5 py-3 border-b border-gray-100"><h2 class="text-sm font-semibold text-gray-900">Python bağımlılıkları (kurulu sürümler)</h2></div>
-            <table class="w-full text-xs">
+            <div class="overflow-x-auto"><table class="w-full text-xs">
                 <tbody class="divide-y divide-gray-50">
                     @foreach($status['dependencies'] as $pkg => $version)
                     <tr><td class="px-4 py-1.5 font-mono">{{ $pkg }}</td><td class="px-4 py-1.5 text-right {{ $version ? '' : 'text-gray-400' }}">{{ $version ?? 'kurulu değil' }}</td></tr>
                     @endforeach
                 </tbody>
-            </table>
+            </table></div>
         </div>
         <div class="card overflow-hidden">
             <div class="px-5 py-3 border-b border-gray-100"><h2 class="text-sm font-semibold text-gray-900">Veri kaynakları</h2></div>
-            <table class="w-full text-xs">
+            <div class="overflow-x-auto"><table class="w-full text-xs">
                 <tbody class="divide-y divide-gray-50">
                     @foreach($status['data_sources'] as $src)
                     <tr><td class="px-4 py-1.5">{{ $src['name'] }}</td><td class="px-4 py-1.5 font-mono text-gray-500">{{ $src['package'] ?? '—' }}</td><td class="px-4 py-1.5 text-right">{{ $src['version'] ?? '' }}</td></tr>
                     @endforeach
                 </tbody>
-            </table>
+            </table></div>
             <p class="px-5 py-2 text-[10px] text-gray-400 border-t border-gray-100">Kaynak erişilebilirliği yalnızca gerçek bir arama sırasında doğrulanır.</p>
         </div>
     </div>

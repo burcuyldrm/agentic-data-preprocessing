@@ -465,6 +465,13 @@ class TestUpdateExperienceMemory:
         assert row["attempt_count"] == 2
         assert row["success_count"] == 2
 
+    def test_regression_best_is_lowest_rmse(self, db):
+        did, run_id, sid, p_hash = self._setup(db)
+        for rmse in (2.0, 1.0, 3.0):
+            update_experience_memory(db, p_hash, sid, "regression", rmse, 1.0, True, did, run_id)
+        row = db.execute("SELECT cv_score_best FROM experience_memory WHERE profile_hash = ?", (p_hash,)).fetchone()
+        assert row["cv_score_best"] == pytest.approx(1.0)
+
     def test_failed_attempt_increments_count_not_success(self, db):
         did, run_id, sid, p_hash = self._setup(db)
         update_experience_memory(db, p_hash, sid, "classification", 0.80, 1.0, True,  did, run_id)

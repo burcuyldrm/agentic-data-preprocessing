@@ -48,8 +48,8 @@ return [
     | manual login form. NEVER enable this in production.
     */
     'dev_auto_login' => [
-        'enabled'  => env('DEV_AUTO_LOGIN', false),
-        'email'    => env('DEV_AUTO_LOGIN_EMAIL', 'dev@adi-dev.dev'),
+        'enabled' => env('DEV_AUTO_LOGIN', false),
+        'email' => env('DEV_AUTO_LOGIN_EMAIL', 'dev@adi-dev.dev'),
         'password' => env('DEV_AUTO_LOGIN_PASSWORD', 'DevLocal1234!'),
     ],
 

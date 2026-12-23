@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use App\Support\ApiError;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
@@ -15,29 +16,23 @@ class DashboardController extends Controller
     public function index(): View
     {
         $runs = [];
-        $jobs = [];
-        $datasets = [];
         $stats = null;
-        $memoryStats = null;
-        $system = null;
         $apiError = null;
 
         try {
             $stats = $this->api->getRunStats();
             $runs = $this->api->getRuns(['limit' => 8]);
-        } catch (\Throwable) {
-            $apiError = 'Backend servisine ulaşılamadı. FastAPI sunucusunun çalıştığını kontrol edin.';
+        } catch (\Throwable $e) {
+            $apiError = ApiError::message($e, 'Analiz bilgileri alınamadı.');
         }
 
+        // Each panel loads on its own; null means "unknown" and is shown as a dash, never as zero.
+        $jobs = $datasets = $memoryStats = $system = null;
         if (! $apiError) {
-            try {
-                $jobs = $this->api->getJobs(['limit' => 5]);
-                $memoryStats = $this->api->getExperienceStats();
-                $datasets = $this->api->getDatasets(['limit' => 100]);
-                $system = $this->api->getSystemStatus();
-            } catch (\Throwable) {
-                // Partial data is acceptable; each panel shows its own empty state.
-            }
+            $jobs = rescue(fn () => $this->api->getJobs(['limit' => 5]), null, false);
+            $datasets = rescue(fn () => $this->api->getDatasets(['limit' => 100]), null, false);
+            $memoryStats = rescue(fn () => $this->api->getExperienceStats(), null, false);
+            $system = rescue(fn () => $this->api->getSystemStatus(), null, false);
         }
 
         return view('dashboard', compact('runs', 'jobs', 'datasets', 'stats', 'memoryStats', 'system', 'apiError'));

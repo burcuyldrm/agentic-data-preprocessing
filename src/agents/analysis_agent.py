@@ -30,7 +30,7 @@ import pandas as pd
 
 from src.core.hashing import compute_strategy_signature
 from src.datasets.split import split_dataset
-from src.evaluation.metrics import validate_strategy
+from src.evaluation.metrics import SELECTKBEST_MAX_K, validate_strategy
 from src.profiling.detector import detect_column_types
 from src.profiling.extended import build_extended_profile, summarize_for_llm
 from src.profiling.profiler import generate_data_profile
@@ -66,6 +66,19 @@ class PreparedData:
     notes: list[str] = field(default_factory=list)
 
 
+def _has_missing(prepared: PreparedData, columns: list[str]) -> bool:
+    """Eğitim bölümünde bu sütunlarda eksik değer var mı?"""
+    return bool(columns) and bool(prepared.X_train[columns].isna().to_numpy().any())
+
+
+def _encoded_feature_count(prepared: PreparedData) -> int:
+    """One-hot sonrası özellik sayısının üst sınırı (eksikler ayrı kategori olabilir)."""
+    categorical = prepared.X_train[prepared.categorical_cols]
+    return len(prepared.numeric_cols) + int(
+        sum(categorical[c].nunique() + int(categorical[c].isna().any()) for c in categorical.columns)
+    )
+
+
 class AnalysisAgent:
     """Deterministik araçlar üzerinde Analysis & Preprocessing Agent."""
 
@@ -93,7 +106,10 @@ class AnalysisAgent:
         if y.empty:
             raise AnalysisError(f"Hedef sütun '{target}' tamamen boş.")
 
-        detected = detect_task_type(df, target)
+        try:
+            detected = detect_task_type(df, target)
+        except ValueError as exc:  # modülün kendi doğrulama mesajları
+            raise AnalysisError(str(exc)) from exc
         if requested in (None, "", "auto"):
             return detected, "detected"
         if requested not in ("classification", "regression"):
@@ -147,9 +163,15 @@ class AnalysisAgent:
             if df[target].nunique() < 2:
                 raise AnalysisError("Geçerli en az iki sınıf kalmadı.")
 
-        X_train, X_test, y_train, y_test = split_dataset(
-            df, target, task_type=task_type, random_state=random_seed,
-        )
+        try:
+            X_train, X_test, y_train, y_test = split_dataset(
+                df, target, task_type=task_type, random_state=random_seed,
+            )
+        except ValueError as exc:
+            logger.warning("Eğitim/test bölmesi yapılamadı: %s", exc)
+            raise AnalysisError(
+                "Veri seti eğitim/test olarak bölünemedi: satır veya sınıf başına örnek sayısı yetersiz."
+            ) from exc
 
         df_train = X_train.copy()
         df_train[target] = y_train.values
@@ -222,6 +244,10 @@ class AnalysisAgent:
             constraints.append("There are no numeric features: numeric imputation/scaling/outlier options have no effect.")
         if not prepared.categorical_cols:
             constraints.append("There are no categorical features: imputation_categorical has no effect.")
+        if prepared.numeric_cols and not _has_missing(prepared, prepared.numeric_cols):
+            constraints.append("There are no missing values in numeric features: imputation_numeric has no effect.")
+        if prepared.categorical_cols and not _has_missing(prepared, prepared.categorical_cols):
+            constraints.append("There are no missing values in categorical features: imputation_categorical has no effect.")
         constraints.append("outlier_handling='remove' drops extreme rows from TRAINING folds only.")
         return constraints
 
@@ -257,12 +283,32 @@ class AnalysisAgent:
         Örn. sayısal sütun yoksa sayısal parametreler etkisizdir; bu durumda
         yalnızca etkisiz alanları farklı olan iki strateji aynı sayılır ve
         tekrar denenmez (sahte çeşitlilik önlenir).
+
+        Yalnızca eğitim bölümünden kesin olarak bilinen etkisizlikler sayılır:
+          - eksik değer yoksa ilgili doldurma yöntemi;
+          - kodlanmış özellik sayısı k'yi aşmıyorsa selectkbest;
+          - kategorik sütun yokken standart ölçekleme sonrası variance_threshold
+            (her sütunun varyansı 1'dir).
         """
+        if not validate_strategy(strategy):
+            # Geçersiz değer etkisiz sayılıp maskelenmez; geçerlilik denetimi reddetmelidir.
+            return compute_strategy_signature(strategy)
         eff = dict(strategy)
         if not prepared.numeric_cols:
             eff.update({"imputation_numeric": "median", "scaling_method": "none", "outlier_handling": "none"})
         if not prepared.categorical_cols:
             eff["imputation_categorical"] = "most_frequent"
+        if not _has_missing(prepared, prepared.numeric_cols):
+            eff["imputation_numeric"] = "median"
+        if not _has_missing(prepared, prepared.categorical_cols):
+            eff["imputation_categorical"] = "most_frequent"
+        selection = eff.get("feature_selection")
+        if (selection == "selectkbest" and _encoded_feature_count(prepared) <= SELECTKBEST_MAX_K) or (
+            selection == "variance_threshold"
+            and not prepared.categorical_cols
+            and eff.get("scaling_method") == "standard"
+        ):
+            eff["feature_selection"] = "none"
         return compute_strategy_signature(eff)
 
     def describe_preparation(self, prepared: PreparedData) -> dict[str, Any]:

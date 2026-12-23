@@ -421,27 +421,16 @@ class TestUCIFixRegression:
 
         intent = ResearchIntent(task_type="classification", keywords=["heart"])
 
-        with _patch("src.agents.uci_provider.urllib.request.urlopen") as mock_open:
-            import io, json as _json
-            mock_resp = MagicMock()
-            mock_resp.__enter__ = lambda s: s
-            mock_resp.__exit__ = MagicMock(return_value=False)
-            mock_resp.read = MagicMock(return_value=_json.dumps({
-                "status": 200,
-                "data": [{"id": 45, "name": "Heart Disease", "description": "Classification task"}],
-            }).encode())
-            mock_open.return_value = mock_resp
+        with _patch("src.agents.uci_provider.fetch_json", return_value={
+            "status": 200,
+            "data": [{"id": 45, "name": "Heart Disease", "description": "Classification task"}],
+        }) as mock_fetch:
+            from src.agents.uci_provider import search_uci
+            candidates = search_uci(intent)
 
-            # JSON load üzerinden mock
-            with _patch("src.agents.uci_provider.json.load", return_value={
-                "status": 200,
-                "data": [{"id": 45, "name": "Heart Disease", "description": "Classification task"}],
-            }):
-                from src.agents.uci_provider import search_uci
-                candidates = search_uci(intent)
-
+        assert [c.source_id for c in candidates] == ["45"]
         # Çağrı URL'inde "classification" veya "regression" filter parametresi olmamalı
-        call_url = mock_open.call_args[0][0].full_url if hasattr(mock_open.call_args[0][0], "full_url") else str(mock_open.call_args)
+        call_url = mock_fetch.call_args[0][0]
         assert "filter=classification" not in call_url
         assert "filter=regression" not in call_url
 

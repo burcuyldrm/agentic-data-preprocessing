@@ -229,15 +229,11 @@ class TestWrongPassword:
 # ---------------------------------------------------------------------------
 
 class TestProtectedEndpoint:
-    def test_no_token_returns_403_or_401(self, client):
-        """
-        Token gönderilmediğinde FastAPI HTTPBearer 403 döner
-        (Bearer scheme eksik → scheme error). İssue AC5 401 bekliyor,
-        ancak HTTPBearer'ın davranışı gereği 403 de kabul edilir.
-        Her iki durum test edilir; önemli olan 2xx dönmemesi.
-        """
+    def test_no_token_returns_401(self, client):
+        """AC5: token yoksa 401 + WWW-Authenticate (HTTPBearer varsayılanı 403'tü)."""
         resp = client.get("/auth/me")
-        assert resp.status_code in (401, 403)
+        assert resp.status_code == 401
+        assert resp.headers["www-authenticate"] == "Bearer"
 
     def test_invalid_token_returns_401(self, client):
         resp = client.get(
@@ -259,13 +255,13 @@ class TestProtectedEndpoint:
         assert isinstance(resp.json()["id"], int)
         assert resp.json()["id"] > 0
 
-    def test_malformed_bearer_returns_401_or_403(self, client):
+    def test_malformed_bearer_returns_401(self, client):
         """'Bearer' öneki olmayan Authorization başlığı reddedilmeli."""
         resp = client.get(
             "/auth/me",
             headers={"Authorization": "Basic dXNlcjpwYXNz"},
         )
-        assert resp.status_code in (401, 403)
+        assert resp.status_code == 401
 
 
 # ---------------------------------------------------------------------------
