@@ -205,7 +205,7 @@ def test_pipeline_handoff_with_registered_dataset(tmp_path):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.slow
-def test_research_api_endpoint(tmp_path):
+def test_research_api_endpoint(tmp_path, monkeypatch):
     """
     POST /research/find endpoint'inin tam stack entegrasyon testi.
     TestClient ile in-process HTTP isteği gönderir.
@@ -219,6 +219,9 @@ def test_research_api_endpoint(tmp_path):
     import bcrypt
 
     db_file = str(tmp_path / "api_test.db")
+    # Ajan config.DB_PATH'e, uç nokta get_db'ye yazar; üretimde ikisi aynı dosyadır.
+    monkeypatch.setattr("src.config.DB_PATH", db_file)
+    monkeypatch.setenv("RESEARCH_STORAGE_DIR", str(tmp_path / "research"))
     conn    = init_db(db_file)
     pw_hash = bcrypt.hashpw(b"Test1234!", bcrypt.gensalt()).decode()
     conn.execute(
