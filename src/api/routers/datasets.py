@@ -3,7 +3,14 @@ Veri seti okuma endpoint'leri.
 
 GET /datasets           — Sistemdeki veri setlerini listeler.
 GET /datasets/{id}      — Tek veri seti meta verisi.
-GET /datasets/{id}/profile — Veri seti profil istatistikleri.
+GET /datasets/{id}/profile — Veri seti profil istatistikleri (ilk analizden).
+GET /datasets/{id}/preview — Sütunlar, türler, önerilen hedef ve sınırlı önizleme.
+GET /datasets/{id}/profile/full — Tüm veri üzerinde genişletilmiş deterministik profil.
+POST /datasets/upload       — CSV yükler, doğrular ve kaydeder.
+
+Not (veri paylaşım politikası): Veri setleri kullanıcılar arasında paylaşılan
+açık/araştırma veri setleri olarak ele alınır; analiz çalıştırmaları, işler
+ve raporlar ise kullanıcıya özeldir.
 """
 
 from __future__ import annotations
@@ -12,7 +19,9 @@ import json
 import sqlite3
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import os
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
@@ -33,6 +42,10 @@ class DatasetSummary(BaseModel):
     file_size_bytes: Optional[int] = None
     download_status: str
     created_at:      str
+    source_dataset_id: Optional[str] = None
+    default_target:    Optional[str] = None
+    file_available:    bool = True
+    analysis_count:    int = 0
 
 
 class DatasetProfile(BaseModel):
@@ -73,28 +86,157 @@ def list_datasets(
     """
     rows = conn.execute(
         """
-        SELECT id, name, source, row_count, column_count,
-               file_size_bytes, download_status, created_at
-        FROM datasets
-        ORDER BY created_at DESC
+        SELECT d.id, d.name, d.source, d.row_count, d.column_count,
+               d.file_size_bytes, d.download_status, d.created_at,
+               d.source_dataset_id, d.default_target, d.file_path,
+               (SELECT COUNT(*) FROM analysis_runs ar
+                 WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
+        FROM datasets d
+        ORDER BY d.created_at DESC, d.id DESC
         LIMIT ? OFFSET ?
         """,
-        (limit, offset),
+        (current_user["id"], limit, offset),
     ).fetchall()
 
-    return [
-        DatasetSummary(
-            id=r["id"],
-            name=r["name"],
-            source=r["source"],
-            row_count=r["row_count"],
-            column_count=r["column_count"],
-            file_size_bytes=r["file_size_bytes"],
-            download_status=r["download_status"],
-            created_at=r["created_at"],
-        )
-        for r in rows
-    ]
+    return [_summary(r) for r in rows]
+
+
+def _summary(r) -> DatasetSummary:
+    from src.workflow.runner import resolve_dataset_path
+    keys = r.keys()
+    return DatasetSummary(
+        id=r["id"],
+        name=r["name"],
+        source=r["source"],
+        row_count=r["row_count"],
+        column_count=r["column_count"],
+        file_size_bytes=r["file_size_bytes"],
+        download_status=r["download_status"],
+        created_at=r["created_at"],
+        source_dataset_id=r["source_dataset_id"] if "source_dataset_id" in keys else None,
+        default_target=r["default_target"] if "default_target" in keys else None,
+        file_available=os.path.isfile(resolve_dataset_path(r["file_path"])) if "file_path" in keys else True,
+        analysis_count=r["analysis_count"] if "analysis_count" in keys else 0,
+    )
+
+
+def _load_dataset_frame(conn: sqlite3.Connection, dataset_id: int):
+    import pandas as pd
+    from src.workflow.runner import resolve_dataset_path
+    row = conn.execute(
+        "SELECT id, name, file_path, default_target FROM datasets WHERE id = ?", (dataset_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Veri seti bulunamadı: id={dataset_id}")
+    path = resolve_dataset_path(row["file_path"])
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=410, detail="Veri seti dosyası artık mevcut değil (geçici dosya).")
+    try:
+        df = pd.read_csv(path)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"CSV okunamadı: {exc}")
+    return row, df
+
+
+@router.post("/upload", response_model=DatasetSummary, status_code=status.HTTP_201_CREATED)
+def upload_dataset(
+    file: UploadFile = File(...),
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """CSV dosyasını kalıcı olarak saklar, yapısal doğrulamadan geçirir ve kaydeder."""
+    from src.agents.validator import ValidationError, validate_csv
+    from src.api.routers.analysis import persist_upload
+    from src.datasets.repository import save_dataset
+
+    path, digest, original = persist_upload(file)
+    try:
+        df = validate_csv(path)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"CSV doğrulama hatası: {exc}")
+    dataset_id = save_dataset(conn, {
+        "source": "upload", "name": original, "file_path": path, "file_hash": digest,
+        "row_count": len(df), "column_count": len(df.columns),
+        "file_size_bytes": os.path.getsize(path), "download_status": "ready",
+    })
+    row = conn.execute(
+        "SELECT *, 0 AS analysis_count FROM datasets WHERE id = ?", (dataset_id,)
+    ).fetchone()
+    return _summary(row)
+
+
+@router.get("/{dataset_id}/preview")
+def preview_dataset(
+    dataset_id: int,
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """
+    Sütun adları/türleri, eksik oranları, önerilen hedef ve en fazla 10 satır
+    önizleme (uzun değerler kısaltılır). Hedef seçimi ve Veri Profili ekranı için.
+    """
+    row, df = _load_dataset_frame(conn, dataset_id)
+    from src.profiling.extended import _preview
+    columns = []
+    n = max(len(df), 1)
+    for col in df.columns:
+        series = df[col]
+        columns.append({
+            "name": str(col),
+            "dtype": str(series.dtype),
+            "missing_ratio": round(float(series.isna().mean()), 6),
+            "unique_count": int(series.nunique(dropna=True)),
+            "numeric": bool(__import__("pandas").api.types.is_numeric_dtype(series)),
+            "suggested_task_type": _suggest_task(series) if series.notna().any() else None,
+        })
+    return {
+        "dataset_id": dataset_id,
+        "name": row["name"],
+        "rows": int(len(df)),
+        "columns": columns,
+        "default_target": row["default_target"],
+        "preview": _preview(df),
+        "preview_rows_limit": 10,
+        "total_rows": n,
+    }
+
+
+def _suggest_task(series) -> str:
+    import pandas as pd
+    s = series.dropna()
+    if not pd.api.types.is_numeric_dtype(s):
+        return "classification"
+    return "classification" if s.nunique() <= 2 else "regression"
+
+
+@router.get("/{dataset_id}/profile/full")
+def full_profile(
+    dataset_id: int,
+    target: Optional[str] = Query(None, max_length=200),
+    task_type: Optional[str] = Query(None, pattern="^(classification|regression)$"),
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """
+    TÜM veri üzerinde deterministik genişletilmiş profil (yalnızca görüntüleme).
+    Model seçiminde kullanılan profil, analiz sırasında yalnızca eğitim
+    bölümünden ayrıca hesaplanır (sızıntı önleme).
+    """
+    from src.agents.analysis_agent import AnalysisAgent, AnalysisError
+    from src.profiling.extended import build_extended_profile
+
+    row, df = _load_dataset_frame(conn, dataset_id)
+    target = target or row["default_target"]
+    if not target:
+        raise HTTPException(status_code=422, detail="Hedef sütun belirtilmeli (target).")
+    try:
+        resolved, source = AnalysisAgent().resolve_task_type(df, target, task_type)
+    except AnalysisError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    profile = build_extended_profile(df, target, resolved, scope="full_dataset")
+    profile["task_type_source"] = source
+    profile["dataset"] = {"id": dataset_id, "name": row["name"]}
+    return profile
 
 
 @router.get("/{dataset_id}", response_model=DatasetSummary)
@@ -109,12 +251,12 @@ def get_dataset(
     """
     row = conn.execute(
         """
-        SELECT id, name, source, row_count, column_count,
-               file_size_bytes, download_status, created_at
-        FROM datasets
-        WHERE id = ?
+        SELECT d.*, (SELECT COUNT(*) FROM analysis_runs ar
+                      WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
+        FROM datasets d
+        WHERE d.id = ?
         """,
-        (dataset_id,),
+        (current_user["id"], dataset_id),
     ).fetchone()
 
     if row is None:
@@ -123,16 +265,7 @@ def get_dataset(
             detail=f"Veri seti bulunamadı: id={dataset_id}",
         )
 
-    return DatasetSummary(
-        id=row["id"],
-        name=row["name"],
-        source=row["source"],
-        row_count=row["row_count"],
-        column_count=row["column_count"],
-        file_size_bytes=row["file_size_bytes"],
-        download_status=row["download_status"],
-        created_at=row["created_at"],
-    )
+    return _summary(row)
 
 
 def _parse_json_field(value: Optional[str]) -> Optional[dict]:
