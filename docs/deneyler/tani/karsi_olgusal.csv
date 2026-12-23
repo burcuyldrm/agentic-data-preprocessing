@@ -1,0 +1,271 @@
+dataset,seed,variant,gain_vs_first,attempts,to_best,same_as_c
+abalone,123,C (gerçek),7.967165097e-16,4,3,True
+abalone,123,"C, geri bildirimsiz",7.967165097e-16,4,3,True
+abalone,123,"C, erken durdurma yok",7.967165097e-16,4,3,True
+abalone,123,D (gerçek),0.01952722338,3,1,False
+abalone,123,"D, erken durdurma yok",0.01952722338,5,4,False
+abalone,123,Rastgele (200 tekrar ort.),0.0118448752,4.27,2.505,False
+abalone,2024,C (gerçek),1.791514335e-15,4,3,True
+abalone,2024,"C, geri bildirimsiz",1.791514335e-15,4,3,True
+abalone,2024,"C, erken durdurma yok",1.791514335e-15,4,3,True
+abalone,2024,D (gerçek),0.02183840534,3,1,False
+abalone,2024,"D, erken durdurma yok",0.02183840534,5,1,False
+abalone,2024,Rastgele (200 tekrar ort.),0.01340886554,4.205,2.465,False
+abalone,42,C (gerçek),0,3,1,True
+abalone,42,"C, geri bildirimsiz",0,3,1,True
+abalone,42,"C, erken durdurma yok",0,4,1,False
+abalone,42,D (gerçek),0.02992387432,3,1,False
+abalone,42,"D, erken durdurma yok",0.02992387432,5,1,False
+abalone,42,Rastgele (200 tekrar ort.),0.0186454915,4.2,2.5,False
+abalone,456,C (gerçek),0,3,1,True
+abalone,456,"C, geri bildirimsiz",0,3,1,True
+abalone,456,"C, erken durdurma yok",0,4,1,False
+abalone,456,D (gerçek),0.02637206111,3,1,False
+abalone,456,"D, erken durdurma yok",0.02637206111,5,1,False
+abalone,456,Rastgele (200 tekrar ort.),0.01812791864,4.31,2.705,False
+abalone,789,C (gerçek),0.02281191403,5,4,True
+abalone,789,"C, geri bildirimsiz",0.02281191403,5,3,False
+abalone,789,"C, erken durdurma yok",0.02281191403,5,4,True
+abalone,789,D (gerçek),0.02266414361,3,1,False
+abalone,789,"D, erken durdurma yok",0.02266414361,5,1,False
+abalone,789,Rastgele (200 tekrar ort.),0.01526964388,4.44,2.86,False
+adult,42,C (gerçek),0,3,1,True
+adult,42,"C, geri bildirimsiz",0,3,1,True
+adult,42,"C, erken durdurma yok",0.002469474106,5,4,False
+adult,42,D (gerçek),0,3,1,True
+adult,42,"D, erken durdurma yok",0.002469474106,5,4,False
+adult,42,Rastgele (200 tekrar ort.),0.0003115253594,3.265,1.275,False
+auto_mpg,123,C (gerçek),0,3,1,True
+auto_mpg,123,"C, geri bildirimsiz",0,3,1,True
+auto_mpg,123,"C, erken durdurma yok",0.000288208181,5,5,False
+auto_mpg,123,D (gerçek),0,3,1,False
+auto_mpg,123,"D, erken durdurma yok",0,5,1,False
+auto_mpg,123,Rastgele (200 tekrar ort.),3.314394081e-05,3.145,1.16,False
+auto_mpg,2024,C (gerçek),0.001792285561,5,3,True
+auto_mpg,2024,"C, geri bildirimsiz",0.001703709352,5,3,False
+auto_mpg,2024,"C, erken durdurma yok",0.001792285561,5,3,True
+auto_mpg,2024,D (gerçek),0.001792285561,5,4,False
+auto_mpg,2024,"D, erken durdurma yok",0.001792285561,5,4,False
+auto_mpg,2024,Rastgele (200 tekrar ort.),0.007800210256,4.315,2.74,False
+auto_mpg,42,C (gerçek),0.0007013567154,4,2,True
+auto_mpg,42,"C, geri bildirimsiz",0.0007013567154,4,2,False
+auto_mpg,42,"C, erken durdurma yok",0.0007013567154,5,2,False
+auto_mpg,42,D (gerçek),0.0007013567154,5,3,False
+auto_mpg,42,"D, erken durdurma yok",0.0007013567154,5,3,False
+auto_mpg,42,Rastgele (200 tekrar ort.),0.002570241965,3.81,1.985,False
+auto_mpg,456,C (gerçek),0.00601357719,5,4,True
+auto_mpg,456,"C, geri bildirimsiz",0.00144172634,5,3,False
+auto_mpg,456,"C, erken durdurma yok",0.00601357719,5,4,True
+auto_mpg,456,D (gerçek),0.00601357719,5,5,False
+auto_mpg,456,"D, erken durdurma yok",0.00601357719,5,5,False
+auto_mpg,456,Rastgele (200 tekrar ort.),0.00220888761,4.285,2.585,False
+auto_mpg,789,C (gerçek),0.003876211858,5,3,True
+auto_mpg,789,"C, geri bildirimsiz",0.002302941267,5,3,False
+auto_mpg,789,"C, erken durdurma yok",0.003876211858,5,3,True
+auto_mpg,789,D (gerçek),0.008905940473,5,4,False
+auto_mpg,789,"D, erken durdurma yok",0.008905940473,5,4,False
+auto_mpg,789,Rastgele (200 tekrar ort.),0.003604264232,4.22,2.495,False
+bike_sharing,123,C (gerçek),3.622292908e-05,3,3,True
+bike_sharing,123,"C, geri bildirimsiz",3.622292908e-05,3,3,True
+bike_sharing,123,"C, erken durdurma yok",3.622292908e-05,3,3,True
+bike_sharing,123,D (gerçek),7.96545803e-05,5,4,False
+bike_sharing,123,"D, erken durdurma yok",7.96545803e-05,5,4,False
+bike_sharing,123,Rastgele (200 tekrar ort.),5.187321198e-05,4.365,2.72,False
+bike_sharing,2024,C (gerçek),3.080649697e-05,3,3,True
+bike_sharing,2024,"C, geri bildirimsiz",3.080649697e-05,3,3,True
+bike_sharing,2024,"C, erken durdurma yok",3.080649697e-05,3,3,True
+bike_sharing,2024,D (gerçek),5.65115957e-05,5,4,False
+bike_sharing,2024,"D, erken durdurma yok",5.65115957e-05,5,4,False
+bike_sharing,2024,Rastgele (200 tekrar ort.),3.777603754e-05,4.29,2.645,False
+bike_sharing,42,C (gerçek),5.332482161e-05,3,3,True
+bike_sharing,42,"C, geri bildirimsiz",5.332482161e-05,3,3,True
+bike_sharing,42,"C, erken durdurma yok",5.332482161e-05,3,3,True
+bike_sharing,42,D (gerçek),0,3,1,False
+bike_sharing,42,"D, erken durdurma yok",5.332482161e-05,5,5,False
+bike_sharing,42,Rastgele (200 tekrar ort.),1.8545268e-05,3.73,1.805,False
+bike_sharing,456,C (gerçek),2.33729714e-05,3,3,True
+bike_sharing,456,"C, geri bildirimsiz",2.33729714e-05,3,3,True
+bike_sharing,456,"C, erken durdurma yok",2.33729714e-05,3,3,True
+bike_sharing,456,D (gerçek),7.618765052e-05,5,5,False
+bike_sharing,456,"D, erken durdurma yok",7.618765052e-05,5,5,False
+bike_sharing,456,Rastgele (200 tekrar ort.),5.146806163e-05,4.39,2.755,False
+bike_sharing,789,C (gerçek),2.878533762e-05,3,3,True
+bike_sharing,789,"C, geri bildirimsiz",2.878533762e-05,3,3,True
+bike_sharing,789,"C, erken durdurma yok",2.878533762e-05,3,3,True
+bike_sharing,789,D (gerçek),7.911906115e-05,5,4,False
+bike_sharing,789,"D, erken durdurma yok",7.911906115e-05,5,4,False
+bike_sharing,789,Rastgele (200 tekrar ort.),5.279891172e-05,4.325,2.705,False
+california_housing,123,C (gerçek),0.02470526199,5,4,True
+california_housing,123,"C, geri bildirimsiz",0.02094722341,4,2,False
+california_housing,123,"C, erken durdurma yok",0.02470526199,5,4,True
+california_housing,123,D (gerçek),0.02470479459,5,5,False
+california_housing,123,"D, erken durdurma yok",0.02470479459,5,5,False
+california_housing,123,Rastgele (200 tekrar ort.),0.01574938309,4.265,2.655,False
+california_housing,2024,C (gerçek),0.03111138369,5,4,True
+california_housing,2024,"C, geri bildirimsiz",0.02639694064,4,2,False
+california_housing,2024,"C, erken durdurma yok",0.03111138369,5,4,True
+california_housing,2024,D (gerçek),0.03111081527,5,5,False
+california_housing,2024,"D, erken durdurma yok",0.03111081527,5,5,False
+california_housing,2024,Rastgele (200 tekrar ort.),0.01860861847,4.16,2.475,False
+california_housing,42,C (gerçek),0.03139786635,5,3,True
+california_housing,42,"C, geri bildirimsiz",0.03139780953,4,2,False
+california_housing,42,"C, erken durdurma yok",0.03139786635,5,3,True
+california_housing,42,D (gerçek),9.557545453e-07,3,1,False
+california_housing,42,"D, erken durdurma yok",0.03139786635,5,4,False
+california_housing,42,Rastgele (200 tekrar ort.),0.01929435774,4.035,2.26,False
+california_housing,456,C (gerçek),0.02949114384,5,4,True
+california_housing,456,"C, geri bildirimsiz",0.02533695108,4,2,False
+california_housing,456,"C, erken durdurma yok",0.02949114384,5,4,True
+california_housing,456,D (gerçek),5.013140932e-05,3,1,False
+california_housing,456,"D, erken durdurma yok",0.02949114384,5,5,False
+california_housing,456,Rastgele (200 tekrar ort.),0.0178893236,4.27,2.55,False
+california_housing,789,C (gerçek),0.0320547909,5,4,True
+california_housing,789,"C, geri bildirimsiz",0.02797865187,4,2,False
+california_housing,789,"C, erken durdurma yok",0.0320547909,5,4,True
+california_housing,789,D (gerçek),0.03205468176,5,4,False
+california_housing,789,"D, erken durdurma yok",0.03205468176,5,4,False
+california_housing,789,Rastgele (200 tekrar ort.),0.0206919783,4.24,2.525,False
+colic,123,C (gerçek),0,3,1,True
+colic,123,"C, geri bildirimsiz",0,3,1,True
+colic,123,"C, erken durdurma yok",0,5,1,False
+colic,123,D (gerçek),0,3,1,True
+colic,123,"D, erken durdurma yok",0,5,1,False
+colic,123,Rastgele (200 tekrar ort.),8.024745359e-05,3.025,1.025,False
+colic,2024,C (gerçek),0,3,1,True
+colic,2024,"C, geri bildirimsiz",0,3,1,True
+colic,2024,"C, erken durdurma yok",0.04352161683,5,5,False
+colic,2024,D (gerçek),0,3,1,True
+colic,2024,"D, erken durdurma yok",0.04352161683,5,5,False
+colic,2024,Rastgele (200 tekrar ort.),0.04280488042,4.625,3.21,False
+colic,42,C (gerçek),0.0416058193,5,5,True
+colic,42,"C, geri bildirimsiz",0.03543545359,5,5,False
+colic,42,"C, erken durdurma yok",0.0416058193,5,5,True
+colic,42,D (gerçek),0.0416058193,5,5,True
+colic,42,"D, erken durdurma yok",0.0416058193,5,5,True
+colic,42,Rastgele (200 tekrar ort.),0.02965536314,4.52,2.94,False
+colic,456,C (gerçek),0,3,1,True
+colic,456,"C, geri bildirimsiz",0,3,1,True
+colic,456,"C, erken durdurma yok",0.001726668441,5,5,False
+colic,456,D (gerçek),0,3,1,True
+colic,456,"D, erken durdurma yok",0.001726668441,5,5,False
+colic,456,Rastgele (200 tekrar ort.),0.004235988189,3.79,1.94,False
+colic,789,C (gerçek),0,3,1,True
+colic,789,"C, geri bildirimsiz",0,3,1,True
+colic,789,"C, erken durdurma yok",0.02979934501,5,5,False
+colic,789,D (gerçek),0,3,1,True
+colic,789,"D, erken durdurma yok",0.02979934501,5,5,False
+colic,789,Rastgele (200 tekrar ort.),0.01717251282,4.495,2.975,False
+eucalyptus,123,C (gerçek),0,3,1,True
+eucalyptus,123,"C, geri bildirimsiz",0,3,1,True
+eucalyptus,123,"C, erken durdurma yok",0,5,1,False
+eucalyptus,123,D (gerçek),0,3,1,False
+eucalyptus,123,"D, erken durdurma yok",0,5,1,False
+eucalyptus,123,Rastgele (200 tekrar ort.),5.213152028e-05,3.015,1.015,False
+eucalyptus,2024,C (gerçek),0.01822759455,4,2,True
+eucalyptus,2024,"C, geri bildirimsiz",0.01822759455,4,2,False
+eucalyptus,2024,"C, erken durdurma yok",0.01822759455,5,2,False
+eucalyptus,2024,D (gerçek),0.01822759455,5,3,False
+eucalyptus,2024,"D, erken durdurma yok",0.01822759455,5,3,False
+eucalyptus,2024,Rastgele (200 tekrar ort.),0.002157530701,3.255,1.26,False
+eucalyptus,42,C (gerçek),0.01298095706,4,2,True
+eucalyptus,42,"C, geri bildirimsiz",0.01298095706,4,2,False
+eucalyptus,42,"C, erken durdurma yok",0.01298095706,5,2,False
+eucalyptus,42,D (gerçek),0.01298095706,5,3,False
+eucalyptus,42,"D, erken durdurma yok",0.01298095706,5,3,False
+eucalyptus,42,Rastgele (200 tekrar ort.),0.001979185865,3.51,1.56,False
+eucalyptus,456,C (gerçek),0.02068041109,5,4,True
+eucalyptus,456,"C, geri bildirimsiz",0.01507226305,4,2,False
+eucalyptus,456,"C, erken durdurma yok",0.02068041109,5,4,True
+eucalyptus,456,D (gerçek),0.005653587091,5,3,False
+eucalyptus,456,"D, erken durdurma yok",0.005653587091,5,3,False
+eucalyptus,456,Rastgele (200 tekrar ort.),0.002376836962,3.41,1.455,False
+eucalyptus,789,C (gerçek),0.0450181196,4,2,True
+eucalyptus,789,"C, geri bildirimsiz",0.0450181196,4,2,False
+eucalyptus,789,"C, erken durdurma yok",0.0450181196,5,2,False
+eucalyptus,789,D (gerçek),0.03944392211,4,2,False
+eucalyptus,789,"D, erken durdurma yok",0.03944392211,5,2,False
+eucalyptus,789,Rastgele (200 tekrar ort.),0.01273570942,3.55,1.61,False
+sick,123,C (gerçek),0.02374871633,4,2,True
+sick,123,"C, geri bildirimsiz",0.02374871633,4,2,False
+sick,123,"C, erken durdurma yok",0.0305440581,5,5,False
+sick,123,D (gerçek),0.02374871633,4,2,True
+sick,123,"D, erken durdurma yok",0.0305440581,5,5,False
+sick,123,Rastgele (200 tekrar ort.),0.009116341382,3.83,2.01,False
+sick,2024,C (gerçek),0.02482374269,4,2,True
+sick,2024,"C, geri bildirimsiz",0.02482374269,4,2,False
+sick,2024,"C, erken durdurma yok",0.02482374269,5,2,False
+sick,2024,D (gerçek),0.02482374269,4,2,True
+sick,2024,"D, erken durdurma yok",0.02482374269,5,2,False
+sick,2024,Rastgele (200 tekrar ort.),0.005562331371,3.475,1.53,False
+sick,42,C (gerçek),0.02788843636,4,2,True
+sick,42,"C, geri bildirimsiz",0.02788843636,4,2,False
+sick,42,"C, erken durdurma yok",0.02788843636,5,2,False
+sick,42,D (gerçek),0.02788843636,4,2,True
+sick,42,"D, erken durdurma yok",0.02788843636,5,2,False
+sick,42,Rastgele (200 tekrar ort.),0.008081159764,3.585,1.67,False
+sick,456,C (gerçek),0.01054185508,4,2,True
+sick,456,"C, geri bildirimsiz",0.01054185508,4,2,False
+sick,456,"C, erken durdurma yok",0.01721064689,5,5,False
+sick,456,D (gerçek),0.01054185508,4,2,True
+sick,456,"D, erken durdurma yok",0.01721064689,5,5,False
+sick,456,Rastgele (200 tekrar ort.),0.002594430193,3.42,1.47,False
+student_performance,123,C (gerçek),0,3,1,True
+student_performance,123,"C, geri bildirimsiz",0,3,1,True
+student_performance,123,"C, erken durdurma yok",0.0001647052884,5,4,False
+student_performance,123,D (gerçek),0,3,1,True
+student_performance,123,"D, erken durdurma yok",0.0001647052884,5,4,False
+student_performance,123,Rastgele (200 tekrar ort.),0.0002363960926,3.4,1.42,False
+student_performance,2024,C (gerçek),0.003072384479,5,3,True
+student_performance,2024,"C, geri bildirimsiz",0.003072384479,5,3,False
+student_performance,2024,"C, erken durdurma yok",0.003072384479,5,3,True
+student_performance,2024,D (gerçek),0.003072384479,5,3,True
+student_performance,2024,"D, erken durdurma yok",0.003072384479,5,3,True
+student_performance,2024,Rastgele (200 tekrar ort.),0.0007270479439,3.53,1.595,False
+student_performance,42,C (gerçek),0,3,1,True
+student_performance,42,"C, geri bildirimsiz",0,3,1,True
+student_performance,42,"C, erken durdurma yok",0.0001892581777,5,4,False
+student_performance,42,D (gerçek),0,3,1,True
+student_performance,42,"D, erken durdurma yok",0.0001892581777,5,4,False
+student_performance,42,Rastgele (200 tekrar ort.),0.0003872014157,3.485,1.56,False
+student_performance,456,C (gerçek),0,3,1,True
+student_performance,456,"C, geri bildirimsiz",0,3,1,True
+student_performance,456,"C, erken durdurma yok",0.0001748651429,5,4,False
+student_performance,456,D (gerçek),0,3,1,True
+student_performance,456,"D, erken durdurma yok",0.0001748651429,5,4,False
+student_performance,456,Rastgele (200 tekrar ort.),0.0001865820424,3.47,1.52,False
+student_performance,789,C (gerçek),0.007791513081,5,4,True
+student_performance,789,"C, geri bildirimsiz",0.007721494773,5,3,False
+student_performance,789,"C, erken durdurma yok",0.007791513081,5,4,True
+student_performance,789,D (gerçek),0.007791513081,5,4,True
+student_performance,789,"D, erken durdurma yok",0.007791513081,5,4,True
+student_performance,789,Rastgele (200 tekrar ort.),0.002054729476,3.58,1.695,False
+vehicle,123,C (gerçek),0,3,1,True
+vehicle,123,"C, geri bildirimsiz",0,3,1,True
+vehicle,123,"C, erken durdurma yok",0,3,1,True
+vehicle,123,D (gerçek),0,3,1,True
+vehicle,123,"D, erken durdurma yok",0,3,1,True
+vehicle,123,Rastgele (200 tekrar ort.),0.01272219665,3.75,1.84,False
+vehicle,2024,C (gerçek),0,3,1,True
+vehicle,2024,"C, geri bildirimsiz",0,3,1,True
+vehicle,2024,"C, erken durdurma yok",0,3,1,True
+vehicle,2024,D (gerçek),-0.003524011596,3,1,False
+vehicle,2024,"D, erken durdurma yok",0,5,4,False
+vehicle,2024,Rastgele (200 tekrar ort.),0.007503874145,3.685,1.76,False
+vehicle,42,C (gerçek),0,3,1,True
+vehicle,42,"C, geri bildirimsiz",0,3,1,True
+vehicle,42,"C, erken durdurma yok",0,3,1,True
+vehicle,42,D (gerçek),-0.004732312595,3,1,False
+vehicle,42,"D, erken durdurma yok",0,5,4,False
+vehicle,42,Rastgele (200 tekrar ort.),0.00466933816,3.535,1.565,False
+vehicle,456,C (gerçek),0,3,1,True
+vehicle,456,"C, geri bildirimsiz",0,3,1,True
+vehicle,456,"C, erken durdurma yok",0,3,1,True
+vehicle,456,D (gerçek),0,4,3,False
+vehicle,456,"D, erken durdurma yok",0,4,3,False
+vehicle,456,Rastgele (200 tekrar ort.),0.01295497241,3.685,1.77,False
+vehicle,789,C (gerçek),0,3,1,True
+vehicle,789,"C, geri bildirimsiz",0,3,1,True
+vehicle,789,"C, erken durdurma yok",0,3,1,True
+vehicle,789,D (gerçek),-0.001952448681,3,1,False
+vehicle,789,"D, erken durdurma yok",0,5,4,False
+vehicle,789,Rastgele (200 tekrar ort.),0.0166288426,3.91,2.075,False

@@ -1,0 +1,13 @@
+dataset,seed,cv_gap,test_gap,c_to_best,d_to_best,d_attempts,memory_attempts,cause,recovers_without_early_stop,missing_change
+abalone,789,-0.0001512200357,0.0005986549765,4,1,3,3,erken durdurma: iyileşmeyen son 2 denemenin 2 tanesi bellekten,False,"imputation_numeric: knn → mean, scaling_method: robust → standard, feature_selection: none → variance_threshold"
+bike_sharing,42,-5.33276653e-05,5.357173819e-05,3,1,3,3,erken durdurma: iyileşmeyen son 2 denemenin 2 tanesi bellekten,True,scaling_method: standard → minmax
+california_housing,123,-4.792459346e-07,2.158770441e-05,4,5,5,3,bütçe: 3 bellek denemesi 5 hakkın içinden harcandı,False,scaling_method: standard → robust
+california_housing,2024,-5.866774321e-07,-4.837557235e-07,4,5,5,3,bütçe: 3 bellek denemesi 5 hakkın içinden harcandı,False,scaling_method: standard → robust
+california_housing,42,-0.03241466182,-0.0005350575007,3,1,3,3,erken durdurma: iyileşmeyen son 2 denemenin 2 tanesi bellekten,True,"imputation_numeric: mean → median, outlier_handling: none → clip"
+california_housing,456,-0.03033564531,-0.02324733509,4,1,3,3,erken durdurma: iyileşmeyen son 2 denemenin 2 tanesi bellekten,True,"imputation_numeric: mean → knn, outlier_handling: none → clip"
+california_housing,789,-1.127537413e-07,-9.834734984e-06,4,4,5,3,bütçe: 3 bellek denemesi 5 hakkın içinden harcandı,False,scaling_method: standard → robust
+eucalyptus,456,-0.01472235955,0.02355196409,4,3,5,2,"arama yolu ayrıldı: bellek farklı bir başlangıç verdi, politika oradan C'nin stratejisine varmadan durdu",False,"imputation_numeric: mean → knn, scaling_method: robust → standard"
+eucalyptus,789,-0.005334067791,0.01070861969,2,2,4,2,"arama yolu ayrıldı: bellek farklı bir başlangıç verdi, politika oradan C'nin stratejisine varmadan durdu",False,"scaling_method: robust → standard, outlier_handling: none → clip"
+vehicle,2024,-0.003524011596,-0.01950621212,1,1,3,2,erken durdurma: iyileşmeyen son 2 denemenin 1 tanesi bellekten,True,outlier_handling: clip → none
+vehicle,42,-0.004732312595,-0.003334485696,1,1,3,2,erken durdurma: iyileşmeyen son 2 denemenin 1 tanesi bellekten,True,outlier_handling: clip → none
+vehicle,789,-0.001952448681,0.01263550596,1,1,3,2,erken durdurma: iyileşmeyen son 2 denemenin 1 tanesi bellekten,True,outlier_handling: clip → none

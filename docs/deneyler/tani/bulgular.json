@@ -1,0 +1,293 @@
+{
+ "exploratory": true,
+ "src_sha256": "412614e3892916a1afd0459667b0a23c1d69cb41225ef2d8dceb14f29203c7f3",
+ "verified_attempts": 436,
+ "tables": 45,
+ "h2": {
+  "hit_runs": 30,
+  "identical_hit": 1,
+  "identical_miss": 20,
+  "first_divergence": {
+   "1.0": 20,
+   "2.0": 9,
+   "NaN": 1
+  },
+  "first_strategy_same": 10,
+  "sequence_ratio": 0.2592328042328042,
+  "jaccard": 0.21076719576719577,
+  "same_best_strategy": 6,
+  "best_from_memory": 15,
+  "memory_attempts": 74,
+  "memory_attempts_c_also_tried": 18,
+  "policy_attempts": 46,
+  "policy_attempts_new_vs_c": 32,
+  "policy_never_called": 8,
+  "d_early_stopped": 19,
+  "early_stop_with_memory_stale": 14,
+  "cv_gap_hits": {
+   "D iyi": 9,
+   "eşit": 9,
+   "C iyi": 12
+  },
+  "similarity_same_dataset": [
+   0.977759,
+   0.997899,
+   0.999956
+  ],
+  "similarity_other_dataset": [
+   0.535418,
+   0.755732,
+   0.884939
+  ],
+  "similarity_loss_share": {
+   "log_rows": 0.2789,
+   "numeric_ratio": 0.2435,
+   "skewness": 0.1542,
+   "missing_ratio": 0.1051,
+   "log_features": 0.0816,
+   "imbalance_ratio": 0.0752,
+   "outlier_ratio": 0.0553,
+   "high_card_ratio": 0.0063
+  },
+  "similarity_vs_rank_correlation": 0.2646616541353383,
+  "similarity_vs_rank_correlation_by_task": {
+   "classification": -0.44242424242424244,
+   "regression": 0.5757575757575758
+  },
+  "similarity_vs_target_percentile": 0.02366309218905674,
+  "similarity_vs_gain": 0.2847483899082307,
+  "pairs": [
+   {
+    "task_type": "regression",
+    "pair": "abalone – california_housing",
+    "similarity": 0.8817174,
+    "rank_correlation": 0.6881040228660926
+   },
+   {
+    "task_type": "regression",
+    "pair": "abalone – bike_sharing",
+    "similarity": 0.8780348,
+    "rank_correlation": 0.4950487627105769
+   },
+   {
+    "task_type": "regression",
+    "pair": "abalone – auto_mpg",
+    "similarity": 0.8733688000000001,
+    "rank_correlation": 0.4792667886595939
+   },
+   {
+    "task_type": "regression",
+    "pair": "bike_sharing – california_housing",
+    "similarity": 0.8628676000000001,
+    "rank_correlation": 0.709717261474472
+   },
+   {
+    "task_type": "classification",
+    "pair": "eucalyptus – vehicle",
+    "similarity": 0.8182458,
+    "rank_correlation": -0.24425017791028222
+   },
+   {
+    "task_type": "regression",
+    "pair": "auto_mpg – bike_sharing",
+    "similarity": 0.7870728,
+    "rank_correlation": 0.04565965978216031
+   },
+   {
+    "task_type": "regression",
+    "pair": "auto_mpg – student_performance",
+    "similarity": 0.7827672,
+    "rank_correlation": -0.11080610010616183
+   },
+   {
+    "task_type": "regression",
+    "pair": "abalone – student_performance",
+    "similarity": 0.779474,
+    "rank_correlation": -0.10402681130225008
+   },
+   {
+    "task_type": "classification",
+    "pair": "adult – sick",
+    "similarity": 0.7770748000000001,
+    "rank_correlation": -0.19842891784029798
+   },
+   {
+    "task_type": "regression",
+    "pair": "auto_mpg – california_housing",
+    "similarity": 0.7619018000000001,
+    "rank_correlation": 0.4133668023195531
+   },
+   {
+    "task_type": "regression",
+    "pair": "bike_sharing – student_performance",
+    "similarity": 0.7509932,
+    "rank_correlation": 0.42920375815761097
+   },
+   {
+    "task_type": "classification",
+    "pair": "adult – eucalyptus",
+    "similarity": 0.7177714,
+    "rank_correlation": 0.27847287356337186
+   },
+   {
+    "task_type": "classification",
+    "pair": "colic – eucalyptus",
+    "similarity": 0.7159466,
+    "rank_correlation": -0.03685692484460453
+   },
+   {
+    "task_type": "classification",
+    "pair": "eucalyptus – sick",
+    "similarity": 0.713241,
+    "rank_correlation": 0.423736416356545
+   },
+   {
+    "task_type": "regression",
+    "pair": "california_housing – student_performance",
+    "similarity": 0.6914282,
+    "rank_correlation": 0.21964728045956528
+   },
+   {
+    "task_type": "classification",
+    "pair": "colic – vehicle",
+    "similarity": 0.6528492,
+    "rank_correlation": -0.0620605578370028
+   },
+   {
+    "task_type": "classification",
+    "pair": "colic – sick",
+    "similarity": 0.6267628000000001,
+    "rank_correlation": -0.0756262203980507
+   },
+   {
+    "task_type": "classification",
+    "pair": "adult – vehicle",
+    "similarity": 0.5720088000000001,
+    "rank_correlation": -0.022585846850719342
+   },
+   {
+    "task_type": "classification",
+    "pair": "adult – colic",
+    "similarity": 0.570083,
+    "rank_correlation": -0.15286430865175565
+   },
+   {
+    "task_type": "classification",
+    "pair": "sick – vehicle",
+    "similarity": 0.5405724000000001,
+    "rank_correlation": 0.5042420080921912
+   }
+  ]
+ },
+ "h1": {
+  "later_attempts": 139,
+  "identical_score": 13,
+  "near_identical": 47,
+  "within_standard_error": 108,
+  "improved": 48,
+  "improved_over_target": 12,
+  "by_move": [
+   {
+    "dimension": "feature_selection",
+    "value": "selectkbest",
+    "deneme": 6,
+    "iyilesen": 3,
+    "ortalama": 0.0026391527165188114
+   },
+   {
+    "dimension": "feature_selection",
+    "value": "variance_threshold",
+    "deneme": 9,
+    "iyilesen": 0,
+    "ortalama": -0.0014694030637752162
+   },
+   {
+    "dimension": "imputation_categorical",
+    "value": "constant",
+    "deneme": 12,
+    "iyilesen": 2,
+    "ortalama": 0.001080724310147975
+   },
+   {
+    "dimension": "imputation_numeric",
+    "value": "knn",
+    "deneme": 23,
+    "iyilesen": 8,
+    "ortalama": -0.007243601077735671
+   },
+   {
+    "dimension": "imputation_numeric",
+    "value": "median",
+    "deneme": 3,
+    "iyilesen": 0,
+    "ortalama": -0.0021155535937297347
+   },
+   {
+    "dimension": "outlier_handling",
+    "value": "clip",
+    "deneme": 32,
+    "iyilesen": 17,
+    "ortalama": -0.0020605785556735336
+   },
+   {
+    "dimension": "outlier_handling",
+    "value": "remove",
+    "deneme": 1,
+    "iyilesen": 0,
+    "ortalama": -0.05509980019541509
+   },
+   {
+    "dimension": "scaling_method",
+    "value": "minmax",
+    "deneme": 13,
+    "iyilesen": 5,
+    "ortalama": -0.04393547072781803
+   },
+   {
+    "dimension": "scaling_method",
+    "value": "robust",
+    "deneme": 32,
+    "iyilesen": 11,
+    "ortalama": -0.004151461904734081
+   },
+   {
+    "dimension": "scaling_method",
+    "value": "standard",
+    "deneme": 5,
+    "iyilesen": 2,
+    "ortalama": 2.581594915250707e-08
+   }
+  ],
+  "catalog_size": 216,
+  "catalog_dimensions": 5,
+  "datasets_reaching_target_oracle_cv": [
+   "abalone",
+   "california_housing",
+   "colic",
+   "eucalyptus",
+   "sick",
+   "vehicle"
+  ],
+  "datasets_reaching_target_c_cv": [
+   "california_housing",
+   "sick"
+  ],
+  "mean_max_gain_cv": 0.018683628855656314,
+  "mean_c_gain_cv": 0.009249466993237221,
+  "mean_c_gain_test": 0.005922576540765087,
+  "cv_test_sign": {
+   "seçim değişen koşu": 30,
+   "testte iyi": 17,
+   "testte aynı": 2,
+   "testte kötü": 11
+  },
+  "mean_cv_gain_changed": 0.015803929119447918,
+  "mean_test_gain_changed": 0.011323082423365683,
+  "duplicate_rejections": {
+   "C": 0,
+   "D": 1
+  },
+  "runs_with_duplicates_c": 0,
+  "cv_test_spearman_runs": 0.5261401557285873
+ }
+}
