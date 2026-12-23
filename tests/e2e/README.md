@@ -17,6 +17,8 @@ E2E_WEB_URL=http://127.0.0.1:8022 node journey.mjs
 node scenarios.mjs kuyruk      # izolasyon | xss | arama (ağ) | sinir | ortak-sinir
 ```
 
+Backend kesintisi (Docker kurulumunda): `E2E_BACKEND_CONTAINER=<backend kapsayıcısı> node outage.mjs`
+
 Senaryolar arasında 60 sn bekleyin: `sinir` ve `ortak-sinir` istek sınırını doldurur.
 `reddedilen` için `python tests/e2e/fake_llm.py 8023` çalıştırın ve backend'i
 `LLM_PROVIDER=openai LLM_BASE_URL=http://127.0.0.1:8023/v1 LLM_API_KEY=sahte LLM_MODEL=sahte` ile başlatın.
