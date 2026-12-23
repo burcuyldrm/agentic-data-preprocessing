@@ -18,6 +18,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
+from src.profiling.loader import replace_infinite
+
 HIGH_CARDINALITY_ABS   = 50     # kategorik sütunda bu sayıdan fazla benzersiz değer
 HIGH_CARDINALITY_RATIO = 0.5    # veya satırların yarısından fazlası benzersiz
 ID_UNIQUE_RATIO        = 0.95   # kimlik sütunu adayı
@@ -126,6 +128,7 @@ def build_extended_profile(
     if target not in df.columns:
         raise ValueError(f"Hedef değişken bulunamadı: {target}")
 
+    df = replace_infinite(df)
     n_rows = int(len(df))
     features = df.drop(columns=[target])
 
@@ -290,6 +293,9 @@ def build_extended_profile(
             "columns": drop_candidates[:30],
         })
 
+    infinite_values = df.attrs.get("infinite_values")
+    if infinite_values:
+        warnings.append(f"Veri setindeki {infinite_values} sonsuz (±inf) değer eksik değer sayıldı.")
     if duplicate_rows:
         warnings.append(f"{duplicate_rows} tekrarlı satır var.")
     if constant_cols:

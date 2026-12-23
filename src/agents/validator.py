@@ -17,6 +17,7 @@ from typing import Optional
 import pandas as pd
 
 from src.agents.schemas import DatasetCandidate
+from src.profiling.loader import csv_error_message, replace_infinite
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def validate_csv(file_path: str) -> pd.DataFrame:
     try:
         df = pd.read_csv(file_path, nrows=5)
     except Exception as exc:
-        raise ValidationError(f"CSV okunamadı: {exc}") from exc
+        raise ValidationError(csv_error_message(exc)) from exc
 
     if df.empty:
         raise ValidationError("CSV dosyası boş.")
@@ -87,7 +88,7 @@ def validate_csv(file_path: str) -> pd.DataFrame:
     try:
         df = pd.read_csv(file_path, nrows=MAX_ROWS + 1)
     except Exception as exc:
-        raise ValidationError(f"CSV tam okuma başarısız: {exc}") from exc
+        raise ValidationError(csv_error_message(exc)) from exc
 
     if len(df) > MAX_ROWS:
         raise ValidationError(
@@ -100,7 +101,7 @@ def validate_csv(file_path: str) -> pd.DataFrame:
     if len(df.columns) < MIN_COLS:
         raise ValidationError(f"Yetersiz sütun sayısı: {len(df.columns)} < {MIN_COLS}.")
 
-    return df
+    return replace_infinite(df)
 
 
 def store_dataframe(df: pd.DataFrame, storage_dir: str, source: str, source_id: str, name: str) -> tuple[str, str]:
