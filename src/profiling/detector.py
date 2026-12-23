@@ -21,7 +21,7 @@ def detect_column_types(df: pd.DataFrame, target: str) -> dict:
     ).columns.tolist()
 
     categorical_columns = X.select_dtypes(
-        include=["object", "category", "bool"]
+        include=["object", "str", "category", "bool"]
     ).columns.tolist()
 
     return {
