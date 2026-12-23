@@ -8,6 +8,7 @@ GET /analysis/runs/{run_id}/report    — Yalnızca nihai rapor.
 GET /analysis/runs/stats              — Kullanıcının tüm çalıştırmaları için toplu istatistik.
 GET /analysis/runs/compare            — Aynı veri seti/tohum için A/B/C/D karşılaştırması.
 GET /analysis/runs/{run_id}/export    — Tam rapor (JSON indirme).
+GET /results/{job_id}                 — FR-09: İşin sonuç raporu (results_router).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pydantic import BaseModel
 from src.api.dependencies import get_current_user, get_db
 
 router = APIRouter(prefix="/analysis/runs", tags=["analysis-history"])
+results_router = APIRouter(prefix="/results", tags=["results"])
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +130,52 @@ class RunDetail(BaseModel):
     memory_retrieval: Optional[dict] = None
     research:         Optional[dict] = None
     events:           list[dict] = []
+
+
+class RunResult(BaseModel):
+    """Tek çalıştırmanın (mod) FR-09 rapor bölümü."""
+    run_id:              int
+    experiment_mode:     str
+    status:              str
+    dataset_id:          Optional[int]   = None
+    dataset_name:        Optional[str]   = None
+    target_column:       Optional[str]   = None
+    task_type:           Optional[str]   = None
+    random_seed:         Optional[int]   = None
+    selected_strategy:   Optional[dict]  = None
+    selection_rationale: Optional[str]   = None
+    primary_metric:      Optional[str]   = None
+    best_cv_score:       Optional[float] = None
+    final_test_primary_score:   Optional[float] = None
+    final_test_secondary_score: Optional[float] = None
+    final_test_metrics:  Optional[dict]  = None
+    attempt_count:       int = 0
+    # Deneme durumlarına göre sayım: success / failed / invalid (reddedilen) ...
+    attempt_status_counts: dict[str, int] = {}
+    attempts:            list[AttemptSummary] = []
+    llm_call_count:      int = 0
+    provider_call_count: int = 0
+    duration_seconds:    Optional[float] = None
+    termination_reason:  Optional[str]   = None
+    error_message:       Optional[str]   = None
+
+
+class JobResult(BaseModel):
+    job_id:             str
+    status:             str
+    ready:              bool           # iş sonlandıysa True; öncesinde rapor kısmidir
+    job_type:           Optional[str]   = None
+    experiment_mode:    Optional[str]   = None
+    error:              Optional[str]   = None
+    termination_reason: Optional[str]   = None
+    created_at:         Optional[str]   = None
+    completed_at:       Optional[str]   = None
+    # Araştırma dahil tüm işin gerçek sağlayıcı çağrıları
+    llm_provider_calls: int = 0
+    total_attempts:     int = 0
+    # Çalıştırmaların toplam süresi (araştırma ve kuyruk bekleme hariç)
+    total_duration_seconds: Optional[float] = None
+    results:            list[RunResult] = []
 
 
 # ---------------------------------------------------------------------------
@@ -662,3 +710,88 @@ def get_report(
             detail=f"Rapor henüz oluşturulmadı: run_id={run_id}",
         )
     return report
+
+
+# ---------------------------------------------------------------------------
+# FR-09 — İş sonuç raporu
+# ---------------------------------------------------------------------------
+
+def _run_result(conn: sqlite3.Connection, row: sqlite3.Row) -> RunResult:
+    attempts = _attempt_rows_to_list(conn.execute(_ATTEMPT_SELECT, (row["id"],)).fetchall())
+    report   = _fetch_report(conn, row["id"]) or ReportDetail()
+    counts: dict[str, int] = {}
+    for a in attempts:
+        counts[a.status] = counts.get(a.status, 0) + 1
+    task = row["task_type"]
+    return RunResult(
+        run_id=row["id"],
+        experiment_mode=row["experiment_mode"],
+        status=row["status"],
+        dataset_id=row["dataset_id"],
+        dataset_name=row["dataset_name"],
+        target_column=row["target_column"],
+        task_type=task,
+        random_seed=row["random_seed"],
+        selected_strategy=report.best_strategy,
+        selection_rationale=report.selection_rationale,
+        primary_metric=("macro_f1" if task == "classification" else "rmse") if task else None,
+        best_cv_score=report.cv_primary_score,
+        final_test_primary_score=report.final_test_primary_score,
+        final_test_secondary_score=report.final_test_secondary_score,
+        final_test_metrics=report.final_test_metrics_detail,
+        attempt_count=len(attempts),
+        attempt_status_counts=counts,
+        attempts=attempts,
+        llm_call_count=report.total_llm_calls,
+        provider_call_count=report.total_provider_calls,
+        duration_seconds=report.total_duration_seconds,
+        termination_reason=row["termination_reason"] or row["run_termination_reason"],
+        error_message=row["error_message"],
+    )
+
+
+@results_router.get("/{job_id}", response_model=JobResult)
+def get_job_result(
+    job_id: str,
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """
+    İşin yapılandırılmış sonuç raporu: seçilen strateji ve gerekçesi, tüm
+    denemeler, nihai test skoru, LLM çağrısı, süre ve deneme sayısı.
+
+    Toplu (A/B/C/D) işlerde `results` her mod için bir bölüm içerir. İş henüz
+    bitmediyse `ready: false` döner ve bölümler kısmi olabilir.
+    Bilinmeyen veya başka kullanıcıya ait `job_id` için HTTP 404 döner.
+    """
+    from src.workflow.events import TERMINAL_JOB_STATUSES
+
+    job = conn.execute(
+        "SELECT * FROM async_jobs WHERE job_id = ? AND user_id = ?", (job_id, current_user["id"])
+    ).fetchone()
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"İş bulunamadı: job_id={job_id}",
+        )
+    rows = conn.execute(
+        f"{_RUN_SELECT} WHERE ar.job_id = ? AND ar.user_id = ? ORDER BY ar.id",
+        (job_id, current_user["id"]),
+    ).fetchall()
+    results   = [_run_result(conn, r) for r in rows]
+    durations = [r.duration_seconds for r in results if r.duration_seconds is not None]
+    return JobResult(
+        job_id=job["job_id"],
+        status=job["status"],
+        ready=job["status"] in TERMINAL_JOB_STATUSES,
+        job_type=job["job_type"],
+        experiment_mode=job["experiment_mode"],
+        error=job["error_message"],
+        termination_reason=job["termination_reason"],
+        created_at=job["created_at"],
+        completed_at=job["completed_at"],
+        llm_provider_calls=job["llm_calls_used"] or 0,
+        total_attempts=sum(r.attempt_count for r in results),
+        total_duration_seconds=round(sum(durations), 3) if durations else None,
+        results=results,
+    )

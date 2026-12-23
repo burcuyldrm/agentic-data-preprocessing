@@ -39,6 +39,8 @@ from src.workflow.events import WorkflowEventLog
 logger = logging.getLogger(__name__)
 
 WORKFLOW_LLM_BUDGET = 15
+# İstemciye ham istisna metni verilmez; ayrıntı job_id ile sunucu günlüğündedir.
+UNEXPECTED_JOB_ERROR = "Beklenmeyen bir iş akışı hatası oluştu; ayrıntılar sunucu günlüğüne yazıldı."
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -255,8 +257,8 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
     except Exception as exc:  # beklenmeyen hata — sahte başarı yok
         logger.error("İş akışı hatası (job_id=%s): %s", job_id, exc, exc_info=True)
         try:
-            _fail(f"Beklenmeyen iş akışı hatası: {exc}", "workflow_error")
+            _fail(UNEXPECTED_JOB_ERROR, "workflow_error")
         except Exception:
-            pass
+            logger.exception("İş hata durumu kaydedilemedi (job_id=%s)", job_id)
     finally:
         log.close()

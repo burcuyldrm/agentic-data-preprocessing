@@ -26,6 +26,7 @@ import src.config as _cfg
 from src.api.main import app
 from src.api.dependencies import get_db
 from src.memory import init_db
+from src.workflow.executor import job_executor
 
 
 # ---------------------------------------------------------------------------
@@ -51,6 +52,8 @@ def client(tmp_path, monkeypatch):
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
+        # Geçici DB silinmeden önce arka plan işleri bitmiş olmalı.
+        assert job_executor.wait_idle(timeout=120)
     app.dependency_overrides.clear()
 
 

@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 import src.config as config
@@ -33,7 +33,8 @@ from src.api.dependencies import get_current_user, get_db
 from src.core.utils import utc_now as _utc_now
 from src.orchestrator import Orchestrator, OrchestratorConfig
 from src.workflow.events import TERMINAL_JOB_STATUSES, derive_agent_states, fetch_events
-from src.workflow.runner import WORKFLOW_LLM_BUDGET, run_workflow_job
+from src.workflow.executor import job_executor
+from src.workflow.runner import UNEXPECTED_JOB_ERROR, WORKFLOW_LLM_BUDGET, run_workflow_job
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,37 @@ def _complete_job(
     conn.commit()
 
 
+def _execute_job(job_id: str, request: dict, user_id: int, db_path: str) -> None:
+    """İş akışını çalıştırır; yürütücüden kaçan hata işi 'running' durumunda bırakmaz."""
+    from src.persistence.db import init_db as _init_db
+
+    try:
+        run_workflow_job(job_id, request, user_id, db_path)
+    except Exception:
+        logger.exception("İş yürütülemedi (job_id=%s)", job_id)
+        conn = _init_db(db_path)
+        try:
+            _complete_job(conn, job_id, None, "failed", UNEXPECTED_JOB_ERROR, "workflow_error")
+        finally:
+            conn.close()
+
+
+def _validate_upload(path: str) -> None:
+    """Yüklenen dosya CSV değilse, bozuksa veya sınırları aşıyorsa HTTP 422 döndürür."""
+    from src.agents.validator import ValidationError, validate_csv
+
+    try:
+        validate_csv(path)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"CSV doğrulama hatası: {exc}")
+
+
+def _job_phase(row: sqlite3.Row) -> str:
+    if row["status"] in TERMINAL_JOB_STATUSES:
+        return "done"
+    return "queued" if row["current_stage"] == "queued" else "running"
+
+
 def _get_job_for_user(
     conn: sqlite3.Connection, job_id: str, user_id: int
 ) -> Optional[sqlite3.Row]:
@@ -221,6 +253,7 @@ def run_analysis(
         tmp_path = tmp.name
 
     try:
+        _validate_upload(tmp_path)
         cfg    = OrchestratorConfig(
             max_attempts    = max_attempts,
             experiment_mode = experiment_mode,
@@ -301,13 +334,13 @@ def run_analysis_async(
     random_seed:      int            = Form(42),
     task_type:        Optional[str]  = Form(None),
     llm_mode:         str            = Form("auto"),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user:     dict           = Depends(get_current_user),
     conn:             sqlite3.Connection = Depends(get_db),
 ):
     """
     Yüklenen CSV için birleşik iş akışını arka planda başlatır ve hemen
-    `job_id` döndürür (HTTP 202).
+    `job_id` döndürür (HTTP 202). Eşzamanlı iş sınırı (MAX_CONCURRENT_JOBS)
+    doluysa iş sırada bekler; durum yanıtında `phase: "queued"` görünür.
 
     Dosya kalıcı olarak saklanır (içerik hash'iyle adlandırılır); iş kaydı
     ve olaylar SQLite'ta tutulur, sunucu yeniden başlatılsa da durum korunur.
@@ -329,6 +362,7 @@ def run_analysis_async(
         raise HTTPException(status_code=422, detail="llm_mode auto veya deterministic olmalıdır.")
 
     path, _digest, original = persist_upload(file)
+    _validate_upload(path)
 
     job_id = str(uuid.uuid4())
     request = {
@@ -340,14 +374,13 @@ def run_analysis_async(
                 request={k: v for k, v in request.items() if k != "upload_path"},
                 experiment_mode=experiment_mode)
 
-    background_tasks.add_task(run_workflow_job, job_id, request, current_user["id"], config.DB_PATH)
+    job_executor.submit(_execute_job, job_id, request, current_user["id"], config.DB_PATH)
     return AsyncRunResponse(job_id=job_id, status="running")
 
 
 @router.post("/jobs", response_model=WorkflowStartResponse, status_code=status.HTTP_202_ACCEPTED)
 def start_workflow(
     body:             WorkflowRequest,
-    background_tasks: BackgroundTasks,
     current_user:     dict               = Depends(get_current_user),
     conn:             sqlite3.Connection = Depends(get_db),
 ):
@@ -403,7 +436,7 @@ def start_workflow(
                 experiment_mode=body.experiment_mode, dataset_id=body.dataset_id)
     conn.execute("UPDATE async_jobs SET request_json = ? WHERE job_id = ?", (canonical, job_id))
     conn.commit()
-    background_tasks.add_task(run_workflow_job, job_id, request, current_user["id"], config.DB_PATH)
+    job_executor.submit(_execute_job, job_id, request, current_user["id"], config.DB_PATH)
     return WorkflowStartResponse(job_id=job_id, status="running")
 
 
@@ -438,8 +471,9 @@ def _job_status_payload(
     research = _load(row["research_json"])
     if research:
         research.pop("events", None)
-    phase = "queued" if row["current_stage"] == "queued" else (
-        "done" if row["status"] in TERMINAL_JOB_STATUSES else "running")
+    phase = _job_phase(row)
+    if phase == "queued":
+        states = {agent: "waiting" for agent in states}
     return JobStatusResponse(
         job_id=row["job_id"],
         status=row["status"],
@@ -479,7 +513,7 @@ def get_job_status(
     """
     Arka plan iş akışının anlık durumunu döndürür.
 
-    - `status: "running"`     — İş devam ediyor (`phase`, `current_agent` ile).
+    - `status: "running"`     — İş sırada (`phase: "queued"`) veya çalışıyor (`phase: "running"`).
     - `status: "completed"`   — İş tamamlandı; `run_id` ile rapor sorgulanabilir.
     - `status: "failed"`      — İş başarısız oldu; `error` ve `termination_reason` bulunur.
     - `status: "interrupted"` — Sunucu yeniden başlatıldıktan sonra tamamlanamayan iş.
@@ -541,6 +575,7 @@ def list_jobs(
     out = []
     for r in rows:
         item = dict(r)
+        item["phase"] = _job_phase(r)
         try:
             item["request"] = json.loads(item.pop("request_json") or "null")
         except json.JSONDecodeError:

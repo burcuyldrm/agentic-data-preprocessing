@@ -26,6 +26,7 @@ import src.config as _cfg
 from src.api.dependencies import get_db
 from src.api.main import app
 from src.memory import init_db
+from src.workflow.executor import job_executor
 
 
 @pytest.fixture
@@ -84,7 +85,8 @@ def _start(client, headers, **body) -> dict:
     resp = client.post("/analysis/jobs", headers=headers, json=body)
     assert resp.status_code == 202, resp.text
     job_id = resp.json()["job_id"]
-    # TestClient arka plan görevini yanıt döndükten sonra eşzamanlı çalıştırır.
+    # İş sınırlı yürütücüde ayrı thread'de çalışır; terminal duruma kadar beklenir.
+    assert job_executor.wait_idle(timeout=120), "İş zamanında bitmedi"
     status = client.get(f"/analysis/status/{job_id}?include_events=true", headers=headers).json()
     return status
 
