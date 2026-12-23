@@ -302,7 +302,10 @@ class Grid:
         records, missing = [], []
         for source in self.pool_specs:
             rec = self.load(source["name"], seed, "C")
-            (records.append(rec) if rec else missing.append(source["name"]))
+            if rec:
+                records.append({**rec, "source": source.get("source")})
+            else:
+                missing.append(source["name"])
         if missing:
             raise ProtocolError(f"Tohum {seed}: Mod C koşuları eksik ({', '.join(missing)}); Mod D başlatılamaz.")
         return {**task, "sources": select_sources(records, spec["name"], spec["csv_sha256"], seed)}

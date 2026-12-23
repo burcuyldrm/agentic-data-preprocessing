@@ -53,6 +53,8 @@ def build_pool(db_path: str, sources: list[dict], target_hash: str) -> dict:
                 continue
             dataset_id = save_dataset(conn, {
                 "name": rec["dataset"], "file_path": f"{rec['dataset']}.csv", "file_hash": rec["csv_sha256"],
+                # Açık kaynaklı setlerin adı maskelenmez; koşucunun izolasyon denetimi bu ada bakar.
+                "source": str(rec.get("source") or "openml").lower(),
             })
             run_id = create_analysis_run(
                 conn, dataset_id=dataset_id, user_request="bellek havuzu kaynağı",

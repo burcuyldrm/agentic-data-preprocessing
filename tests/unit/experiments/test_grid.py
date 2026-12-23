@@ -163,3 +163,24 @@ def test_call_cap_stops_before_worst_case_overrun(grid, capsys):
     grid.execute(grid.pending(["A"]), workers=1, max_total_calls=14)
     assert "başlatılmadı" in capsys.readouterr().out
     assert grid.records() == []
+
+
+def test_retrieval_reports_real_source_name(tmp_path):
+    """
+    Koşucunun 'hedef veri seti geri çağrıldı mı' denetimi kaynak adını karşılaştırır;
+    ad gizlilik etiketiyle maskelenirse denetim sessizce etkisiz kalır.
+    """
+    from src.experience_memory.retrieval import PROTOCOL_VERSION, retrieve_similar_experiences
+    from src.persistence.db import init_db
+
+    record = _c_record("kaynak", "h2")
+    record["memory_rows"][0]["protocol_version"] = PROTOCOL_VERSION
+    db_path = str(tmp_path / "p.db")
+    build_pool(db_path, [record], "h1")
+    conn = init_db(db_path)
+    try:
+        result = retrieve_similar_experiences(
+            conn, {}, "regression", exclude_dataset_id=None, exclude_dataset_hash="h1", threshold=0.0)
+    finally:
+        conn.close()
+    assert [e.source_dataset_name for e in result.experiences] == ["kaynak"]
