@@ -28,15 +28,21 @@ import logging
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import pandas as pd
 
-from src.agents.openml_provider import download_openml_dataset, search_openml
+from src.agents.downloader import DownloadError
+from src.agents.openml_provider import (
+    download_openml_dataset, enrich_openml_candidate, search_openml,
+)
 from src.agents.ranker import rank_candidates
 from src.agents.schemas import DatasetCandidate, ResearchIntent, ResearchResult
-from src.agents.uci_provider import download_uci_dataset, search_uci
-from src.agents.validator import ValidationError, compute_file_hash, register_dataset, validate_csv
+from src.agents.uci_provider import download_uci_dataset, enrich_uci_candidate, search_uci
+from src.agents.validator import (
+    MAX_ROWS, ValidationError, compute_file_hash, find_dataset_by_hash, register_dataset, validate_csv,
+)
 from src.llm_client import LLMClient, StubLLMClient, create_llm_client
 from src.persistence.db import init_db
 
@@ -44,6 +50,11 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_STORAGE_DIR = "data/research"
 _LLM_BUDGET_RESEARCH = 2  # slot 1: niyet, slot 2: aday değerlendirme
+
+# Aday başına bir metadata isteği gerektiğinden yalnızca gösterilecek adaylar sorgulanır.
+_SHOWN_CANDIDATES     = 10
+_MAX_METADATA_LOOKUPS = 20
+_METADATA_WORKERS     = 5
 
 # Varyant son ekleri: Diabetes130US_seed_0_nrows_2000 → diabetes130us
 _VARIANT_SUFFIX  = re.compile(r'[_-](?:seed|nrows|sample|fold|split|v)\d*$', re.IGNORECASE)
@@ -59,6 +70,16 @@ def _family_name(name: str) -> str:
         s = _VARIANT_SUFFIX.sub('', s)
         s = _NUMERIC_SUFFIX.sub('', s)
     return s
+
+
+def enrich_candidate(candidate: DatasetCandidate) -> DatasetCandidate:
+    """Adayın lisans/hedef/boyut bilgisini kaynağından alır; alınamazsa bunu açıkça işaretler."""
+    enrich = enrich_openml_candidate if candidate.source == "openml" else enrich_uci_candidate
+    try:
+        return enrich(candidate)
+    except Exception as exc:
+        logger.warning("Aday metadata'sı alınamadı (%s:%s): %s", candidate.source, candidate.source_id, exc)
+        return candidate.model_copy(update={"metadata_status": "unavailable"})
 
 
 def _diversify_candidates(
@@ -163,7 +184,8 @@ class ResearchAgent:
         Args:
             query:       "Kalp hastalığı sınıflandırması için uygun veri seti bul."
             db_path:     SQLite DB yolu (yoksa self.db_path kullanılır).
-            constraints: Kullanıcı kısıtları (task_type, row/feature min/max, hedef).
+            constraints: Kullanıcı kısıtları (task_type, row/feature min/max, hedef,
+                         license metni, require_license).
             sources:     ["openml", "uci"] alt kümesi (varsayılan: ikisi).
             search_only: True → indirme/kayıt yapılmaz; sıralı adaylar döner
                          (kullanıcı adayı arayüzden seçer).
@@ -350,6 +372,18 @@ class ResearchAgent:
                 self._reject(c, "diversity", "aynı veri seti ailesinin varyantı (çeşitlilik korunuyor)")
         ranked = diversified
 
+        # 3a. Gösterilecek adayların lisans/hedef/boyut bilgisini tamamla ve kısıtları yeniden uygula
+        ranked = self._enrich_shown(ranked, intent, constraints or {}, events)
+        if not ranked:
+            return _finish(ResearchResult(
+                status="no_suitable_dataset", events=events, all_candidates=[],
+                total_candidates_found=total_found, candidates_shown=0,
+                failure_reason="constraints_unsatisfied",
+                error="Hiçbir aday zorunlu kısıtları (boyut, görev türü, lisans) sağlamıyor.",
+                **base,
+            ))
+        ranked = rank_candidates(ranked, intent)
+
         # 3b. LLM ikinci aşama sıralama — en iyi 5 aday (bütçe slot 2)
         if len(ranked) > 1:
             top5     = ranked[:5]
@@ -376,7 +410,7 @@ class ResearchAgent:
                     **base,
                 ))
 
-        shown_count = min(len(ranked), 10)
+        shown_count = min(len(ranked), _SHOWN_CANDIDATES)
         candidate_summary = ", ".join(
             f"{c.name}[{c.source}](puan={c.score:.2f})"
             for c in ranked[:shown_count]
@@ -492,9 +526,54 @@ class ResearchAgent:
         result.intent = parsed_intent.model_dump() if check_task else None
         return result
 
+    def _enrich_shown(
+        self,
+        ranked: list[DatasetCandidate],
+        intent: ResearchIntent,
+        constraints: dict,
+        events: list[str],
+    ) -> list[DatasetCandidate]:
+        """
+        En iyi adayları kaynak metadata'sıyla tamamlar; kısıta takılanın yerine sıradakini alır.
+
+        En fazla _SHOWN_CANDIDATES aday döner ve en fazla _MAX_METADATA_LOOKUPS istek yapılır.
+        """
+        kept: list[DatasetCandidate] = []
+        pool = ranked[:_MAX_METADATA_LOOKUPS]
+        looked_up = 0
+        with ThreadPoolExecutor(max_workers=_METADATA_WORKERS) as executor:
+            while looked_up < len(pool) and len(kept) < _SHOWN_CANDIDATES:
+                batch = pool[looked_up:looked_up + _SHOWN_CANDIDATES - len(kept)]
+                looked_up += len(batch)
+                for c in executor.map(enrich_candidate, batch):
+                    reason = (self._metadata_constraint_violation(c, intent)
+                              or self._license_violation(c, constraints))
+                    if reason:
+                        self._reject(c, "constraints", reason)
+                    else:
+                        kept.append(c)
+        missing = sum(c.metadata_status == "unavailable" for c in kept)
+        events.append(
+            f"{looked_up} aday için kaynak metadata'sı sorgulandı; {len(kept)} aday listelendi"
+            + (f" ({missing} adayın metadata'sı alınamadı)." if missing else ".")
+        )
+        return kept
+
+    @staticmethod
+    def _license_violation(c: DatasetCandidate, constraints: dict) -> Optional[str]:
+        """İsteğe bağlı lisans filtresi: `license` (metin içerir) ve `require_license`."""
+        wanted = str(constraints.get("license") or "").strip()
+        if not c.license and (wanted or constraints.get("require_license")):
+            return "lisans bilgisi bilinmiyor"
+        if wanted and wanted.lower() not in c.license.lower():
+            return f"lisans '{c.license}' istenen '{wanted}' ile uyuşmuyor"
+        return None
+
     @staticmethod
     def _metadata_constraint_violation(c: DatasetCandidate, intent: ResearchIntent) -> Optional[str]:
         if c.row_count is not None:
+            if c.row_count > MAX_ROWS:
+                return f"{c.row_count} satır > sistem sınırı {MAX_ROWS}"
             if intent.row_count_min and c.row_count < intent.row_count_min:
                 return f"{c.row_count} satır < zorunlu min {intent.row_count_min}"
             if intent.row_count_max and c.row_count > intent.row_count_max:
@@ -596,16 +675,17 @@ class ResearchAgent:
         events: list[str],
         errors: Optional[list[str]] = None,
     ) -> list[DatasetCandidate]:
+        errors = errors if errors is not None else []
+        before = len(errors)
         try:
-            if source == "openml":
-                return search_openml(intent)
-            else:
-                return search_uci(intent)
+            search = search_openml if source == "openml" else search_uci
+            found = search(intent, errors=errors)
         except Exception as exc:
-            events.append(f"{source.upper()} arama hatası: {exc}")
-            if errors is not None:
-                errors.append(f"{source}: {exc}")
-            return []
+            logger.warning("%s arama hatası: %s", source, exc, exc_info=True)
+            errors.append(f"{source}: arama başarısız oldu")
+            found = []
+        events.extend(f"{source.upper()} arama hatası: {e}" for e in errors[before:])
+        return found
 
     def _llm_rerank_candidates(
         self,
@@ -762,7 +842,7 @@ class ResearchAgent:
         Doğrulama adımları (hepsi gerçek indirilen dosya üzerinde):
           1. Güvenli indirme (izin listeli sağlayıcı, boyut sınırı).
           2. Uyumsuz hedef kalıbı (ör. diyabet teşhisi için 'readmitted').
-          3. CSV yapısı (boyut ≤50MB, ≥10 satır, ≥2 sütun).
+          3. CSV yapısı (boyut ≤50MB, 10–50.000 satır, ≥2 sütun).
           4. Zorunlu satır/özellik kısıtları (gerçek sayılar).
           5. Hedef sütunun varlığı ve görev türüyle uyumu.
           6. Anlamsal konu doğrulaması (ad + sütun adları).
@@ -783,9 +863,16 @@ class ResearchAgent:
                 file_path, file_hash, suggested_target = download_uci_dataset(
                     candidate, self.storage_dir
                 )
+        except ValidationError as exc:
+            events.append(f"CSV doğrulama hatası ({candidate.name}): {exc}")
+            self._reject(candidate, "structure", f"CSV doğrulama: {exc}")
+            return None
         except Exception as exc:
-            events.append(f"İndirme hatası ({candidate.name}): {exc}")
-            self._reject(candidate, "download", f"indirme hatası: {exc}")
+            # DownloadError metinleri kullanıcıya gösterilebilir; diğerleri yalnızca loglanır.
+            reason = str(exc) if isinstance(exc, DownloadError) else "veri seti indirilemedi veya dönüştürülemedi"
+            logger.warning("İndirme hatası (%s:%s): %s", candidate.source, candidate.source_id, exc)
+            events.append(f"İndirme hatası ({candidate.name}): {reason}")
+            self._reject(candidate, "download", f"indirme hatası: {reason}")
             return None
         validation["download"] = "ok"
         self._emit("dataset_downloaded",
@@ -886,21 +973,30 @@ class ResearchAgent:
             )
 
         try:
-            conn       = init_db(db_path)
-            dataset_id = register_dataset(
-                conn, candidate, file_path, file_hash, df,
-                suggested_target=suggested_target,
-                storage_dir=self.storage_dir,
-            )
-            conn.close()
+            conn = init_db(db_path)
+            try:
+                already_registered = find_dataset_by_hash(conn, file_hash) is not None
+                dataset_id = register_dataset(
+                    conn, candidate, file_path, file_hash, df,
+                    suggested_target=suggested_target,
+                    storage_dir=self.storage_dir,
+                )
+            finally:
+                conn.close()
         except Exception as exc:
-            events.append(f"Veritabanı kayıt hatası ({candidate.name}): {exc}")
-            self._reject(candidate, "registration", f"kayıt hatası: {exc}")
+            logger.error("Veri seti kayıt hatası (%s): %s", candidate.name, exc, exc_info=True)
+            events.append(f"Veritabanı kayıt hatası ({candidate.name}).")
+            self._reject(candidate, "registration", "veri seti veritabanına kaydedilemedi")
             return None
 
-        events.append(f"Veri seti kaydedildi: dataset_id={dataset_id}")
-        self._emit("dataset_registered", f"Veri seti kaydedildi: dataset_id={dataset_id}.",
-                   {"dataset_id": dataset_id, "name": candidate.name})
+        message = (
+            f"Bu veri seti daha önce kaydedilmiş (aynı SHA-256); mevcut kayıt kullanılıyor: dataset_id={dataset_id}"
+            if already_registered else f"Veri seti kaydedildi: dataset_id={dataset_id}"
+        )
+        events.append(message)
+        self._emit("dataset_registered", message + ".",
+                   {"dataset_id": dataset_id, "name": candidate.name,
+                    "already_registered": already_registered})
         return ResearchResult(
             status="success",
             dataset_id=dataset_id,
@@ -911,6 +1007,7 @@ class ResearchAgent:
             row_count=len(df),
             column_count=len(df.columns),
             suggested_target=suggested_target,
+            already_registered=already_registered,
             events=events,
             validation=validation,
         )

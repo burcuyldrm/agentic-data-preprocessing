@@ -65,6 +65,7 @@ class TestDownloadUrlToTempfile:
 
         with patch("src.agents.downloader._check_url"):
             mock_resp = MagicMock()
+            mock_resp.status_code = 404
             mock_resp.raise_for_status.side_effect = requests.HTTPError("404")
             mock_resp.iter_content.return_value = iter([])
             with patch("requests.get", return_value=mock_resp):
@@ -76,6 +77,7 @@ class TestDownloadUrlToTempfile:
 
         with patch("src.agents.downloader._check_url"):
             mock_resp = MagicMock()
+            mock_resp.status_code = 200
             mock_resp.raise_for_status.return_value = None
             mock_resp.iter_content.return_value = iter([big_chunk])
             with patch("requests.get", return_value=mock_resp):
@@ -87,6 +89,7 @@ class TestDownloadUrlToTempfile:
 
         with patch("src.agents.downloader._check_url"):
             mock_resp = MagicMock()
+            mock_resp.status_code = 200
             mock_resp.raise_for_status.return_value = None
             mock_resp.iter_content.return_value = iter([csv_content])
             with patch("requests.get", return_value=mock_resp):

@@ -29,5 +29,6 @@ google-genai>=1.0.0
 
 # Araştırma ajanı — veri seti keşfi
 openml>=0.14.0
+liac-arff>=2.5.0  # OpenML ARFF dosyalarını okumak için
 ucimlrepo>=0.0.3
 requests>=2.31.0

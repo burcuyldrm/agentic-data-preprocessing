@@ -27,6 +27,7 @@ from src.api.dependencies import get_current_user
 logger = logging.getLogger(__name__)
 
 _APPROVED_STORAGE_ROOT = "data/research"
+_AGENT_ERROR = "Araştırma sırasında beklenmeyen bir hata oluştu; ayrıntılar sunucu günlüğüne yazıldı."
 
 
 def _validate_storage_dir(storage_dir: str) -> str:
@@ -86,6 +87,7 @@ class ResearchResponse(BaseModel):
     row_count:                 Optional[int]   = None
     column_count:              Optional[int]   = None
     suggested_target:          Optional[str]   = None
+    already_registered:        bool            = False
     events:                    list[str]       = []
     error:                     Optional[str]   = None
     total_candidates_found:    Optional[int]   = None
@@ -116,10 +118,11 @@ def _to_response(result, llm_mode: str) -> "ResearchResponse":
 
 
 def _make_agent(llm_mode: str, storage_dir: str) -> ResearchAgent:
+    from src.llm_client import LLMConfigurationError
     from src.workflow.runner import build_llm_client
     try:
         llm = build_llm_client(llm_mode)
-    except Exception as exc:
+    except LLMConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"LLM yapılandırma hatası: {exc}. Deterministik mod seçilebilir.",
@@ -169,7 +172,7 @@ def find_dataset(
         logger.error("Araştırma ajanı beklenmeyen hata: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Araştırma ajanı hatası: {exc}",
+            detail=_AGENT_ERROR,
         )
 
     return _to_response(result, request.llm_mode)
@@ -195,7 +198,7 @@ def search_candidates(
         )
     except Exception as exc:
         logger.error("Araştırma araması hatası: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Araştırma ajanı hatası: {exc}")
+        raise HTTPException(status_code=500, detail=_AGENT_ERROR)
     return _to_response(result, request.llm_mode)
 
 

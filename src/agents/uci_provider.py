@@ -1,36 +1,49 @@
 """
 UCI ML Repository veri seti keşfi ve indirme sağlayıcısı.
 
-Keşif: UCI API'sine doğrudan HTTP GET istekleri gönderilir.
-  list_available_datasets() kullanılmaz — bu fonksiyon veri döndürmez, yalnızca yazdırır.
-  API endpoint: https://archive.ics.uci.edu/api/datasets/list?filter=python&search=<kw>
+Keşif, metadata ve CSV indirme UCI'ın resmi API'sinden güvenli indirici
+(HTTPS + allowlist + boyut sınırı + yeniden deneme) ile yapılır:
+  Arama:    https://archive.ics.uci.edu/api/datasets/list?filter=python&search=<kw>
+  Metadata: https://archive.ics.uci.edu/api/dataset?id=<id>  (data_url alanı CSV'yi gösterir)
 
-İndirme: ucimlrepo.fetch_ucirepo(id=N) kullanılır (fetch_dataset değil).
-Ağ hatası veya rate-limit durumunda boş liste / RuntimeError döner.
+`ucimlrepo` paketi kullanılmaz: kendi HTTP katmanı bu güvenceleri uygulamaz.
+Ağ hatası durumunda arama boş liste, indirme DownloadError ile sonuçlanır.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import os
-import ssl
 import urllib.parse
-import urllib.request
 from typing import Optional
 
 import pandas as pd
 
+from src.agents.downloader import DownloadError, download_url_to_tempfile, fetch_json
 from src.agents.schemas import DatasetCandidate, ResearchIntent
+from src.agents.validator import store_dataframe, validate_csv
 
 logger = logging.getLogger(__name__)
 
-_UCI_API_LIST_URL = "https://archive.ics.uci.edu/api/datasets/list"
-_REQUEST_TIMEOUT  = 15
+_UCI_API_LIST_URL    = "https://archive.ics.uci.edu/api/datasets/list"
+_UCI_API_DATASET_URL = "https://archive.ics.uci.edu/api/dataset"
 
 
-def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCandidate]:
+def _task_from_text(text: str) -> Optional[str]:
+    """Metin tek bir desteklenen görev türü bildiriyorsa onu döndürür."""
+    text = text.lower()
+    if "classification" in text:
+        return "classification"
+    if "regression" in text:
+        return "regression"
+    return None
+
+
+def search_uci(
+    intent: ResearchIntent,
+    max_results: int = 20,
+    errors: Optional[list[str]] = None,
+) -> list[DatasetCandidate]:
     """
     UCI ML Repo'da intent'e göre veri seti arar.
 
@@ -40,40 +53,37 @@ def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCan
     3. description alanından görev türünü çıkar, task_type ile filtrele.
     4. En fazla max_results aday döndür.
 
-    Not: list_available_datasets() fonksiyonu veri döndürmediğinden kullanılmaz.
+    Başarısız aramalar `errors` listesine eklenir; diğer sonuçlar korunur.
     """
-    try:
-        import certifi
-        ssl_ctx = ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        ssl_ctx = ssl.create_default_context()
-
     topic_kws = intent.topic_keywords or intent.keywords
     seen_ids: set[str] = set()
     raw_items: list[dict] = []
+    failed = 0
 
     for kw in topic_kws[:3]:
         url = _UCI_API_LIST_URL + "?" + urllib.parse.urlencode(
             {"filter": "python", "search": kw.lower()}
         )
         try:
-            req = urllib.request.Request(url, headers={"Accept": "application/json"})
-            with urllib.request.urlopen(req, context=ssl_ctx, timeout=_REQUEST_TIMEOUT) as resp:
-                resp_json = json.load(resp)
+            resp_json = fetch_json(url)
+            if resp_json.get("status") != 200:
+                raise DownloadError(f"UCI API hata yanıtı: {resp_json.get('message', '')}")
+            items = resp_json.get("data") or []
         except Exception as exc:
             logger.warning("UCI API isteği başarısız (kw=%r): %s", kw, exc)
+            failed += 1
             continue
 
-        if resp_json.get("status") != 200:
-            logger.warning("UCI API hata yanıtı: %s", resp_json.get("message", ""))
-            continue
-
-        for item in resp_json.get("data", []):
+        for item in items:
             sid = str(item.get("id", "")).strip()
-            if not sid or sid in seen_ids:
+            if not sid.isdigit() or sid in seen_ids:
                 continue
             seen_ids.add(sid)
             raw_items.append(item)
+
+    if failed and errors is not None:
+        errors.append("uci: kataloğa erişilemedi" if failed == len(topic_kws[:3])
+                      else "uci: bazı aramalar başarısız oldu; sonuçlar eksik olabilir")
 
     if not raw_items:
         logger.info("UCI: hiçbir aday bulunamadı (anahtar kelimeler: %s)", topic_kws)
@@ -82,20 +92,12 @@ def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCan
     candidates: list[DatasetCandidate] = []
     for item in raw_items:
         desc = str(item.get("description", "") or "")
-        desc_lower = desc.lower()
-
-        reported_task: Optional[str] = None
-        if "classification" in desc_lower:
-            reported_task = "classification"
-        elif "regression" in desc_lower:
-            reported_task = "regression"
-
         candidates.append(DatasetCandidate(
             name=str(item.get("name", f"uci_{item.get('id', '?')}")),
             source="uci",
             source_id=str(int(item["id"])),
             description=desc or None,
-            reported_task_type=reported_task,
+            reported_task_type=_task_from_text(desc),
         ))
 
     # Görev türüne göre filtrele — eşleşen yoksa tüm adayları döndür.
@@ -107,48 +109,69 @@ def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCan
     return candidates[:max_results]
 
 
+def _fetch_metadata(source_id: str, max_retries: int = 3) -> dict:
+    url = _UCI_API_DATASET_URL + "?" + urllib.parse.urlencode({"id": int(source_id)})
+    resp = fetch_json(url, max_retries=max_retries)
+    data = resp.get("data") if isinstance(resp, dict) and resp.get("status") == 200 else None
+    if not isinstance(data, dict):
+        raise DownloadError("UCI bu veri seti için metadata döndürmedi.")
+    return data
+
+
+def _positive_int(value) -> Optional[int]:
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def enrich_uci_candidate(candidate: DatasetCandidate) -> DatasetCandidate:
+    """
+    Boyut, hedef değişken ve görev türünü UCI metadata'sından doldurur.
+
+    UCI API'si şu an lisans alanı döndürmüyor; alan yoksa lisans "bilinmiyor" kalır.
+    """
+    meta = _fetch_metadata(candidate.source_id, max_retries=1)
+    tasks = {t for t in (_task_from_text(str(t)) for t in meta.get("tasks") or []) if t}
+    licence = meta.get("license")
+    return candidate.model_copy(update={
+        "row_count": _positive_int(meta.get("num_instances")),
+        "feature_count": _positive_int(meta.get("num_features")),
+        "default_target": ", ".join(str(t) for t in meta.get("target_col") or []) or None,
+        "description": candidate.description or (str(meta.get("abstract") or "").strip() or None),
+        # Birden fazla görev türü bildirilmişse tek tür iddia edilmez.
+        "reported_task_type": tasks.pop() if len(tasks) == 1 else None,
+        "license": licence.strip() or None if isinstance(licence, str) else None,
+        "metadata_status": "fetched",
+    })
+
+
 def download_uci_dataset(candidate: DatasetCandidate, storage_dir: str) -> tuple[str, str, Optional[str]]:
     """
-    UCI ML Repo veri setini CSV olarak indirir.
+    UCI ML Repo veri setini güvenli indiriciyle alır ve CSV olarak saklar.
 
-    fetch_ucirepo(id=N) kullanılır — fetch_dataset ucimlrepo'da mevcut değildir.
+    Metadata'da rolü Feature/Target olmayan sütunlar (kimlik vb.) çıkarılır.
 
     Returns:
         (file_path, sha256_hex, suggested_target_column)
 
     Raises:
-        RuntimeError: İndirme başarısız olursa.
+        DownloadError / ValidationError: İndirme veya CSV doğrulaması başarısız olursa.
     """
+    logger.info("UCI dataset_id=%s indiriliyor...", candidate.source_id)
+    meta = _fetch_metadata(candidate.source_id)
+    data_url = meta.get("data_url")
+    if not data_url:
+        raise DownloadError("Bu UCI veri seti doğrudan CSV olarak sunulmuyor.")
+
+    tmp_path, _ = download_url_to_tempfile(str(data_url), suffix=".csv")
     try:
-        from ucimlrepo import fetch_ucirepo
-    except ImportError as exc:
-        raise RuntimeError("ucimlrepo paketi gerekli: pip install ucimlrepo") from exc
+        df = validate_csv(tmp_path)
+    finally:
+        os.unlink(tmp_path)
 
-    try:
-        logger.info("UCI dataset_id=%s indiriliyor...", candidate.source_id)
-        dataset = fetch_ucirepo(id=int(candidate.source_id))
-    except Exception as exc:
-        raise RuntimeError(f"UCI indirme hatası (id={candidate.source_id}): {exc}") from exc
+    roles = {str(v.get("name")): v.get("role") for v in meta.get("variables") or []}
+    df = df.drop(columns=[c for c in df.columns if roles.get(c, "Feature") not in ("Feature", "Target")])
+    targets = [t for t in meta.get("target_col") or [] if t in df.columns]
+    target_col = targets[0] if len(targets) == 1 else None
 
-    try:
-        X = dataset.data.features
-        y = dataset.data.targets
-        if y is not None and not y.empty:
-            target_col = y.columns[0] if len(y.columns) == 1 else None
-            df = pd.concat([X, y], axis=1)
-        else:
-            target_col = None
-            df = X.copy()
-    except Exception as exc:
-        raise RuntimeError(f"UCI DataFrame birleştirme hatası: {exc}") from exc
-
-    os.makedirs(storage_dir, exist_ok=True)
-    safe_name = "".join(c if c.isalnum() or c in "-_." else "_" for c in candidate.name)
-    file_path  = os.path.join(storage_dir, f"uci_{candidate.source_id}_{safe_name}.csv")
-    df.to_csv(file_path, index=False)
-
-    with open(file_path, "rb") as f:
-        sha256 = hashlib.sha256(f.read()).hexdigest()
-
+    file_path, sha256 = store_dataframe(df, storage_dir, "uci", candidate.source_id, candidate.name)
     logger.info("UCI dataset kaydedildi: %s (%d satır)", file_path, len(df))
     return file_path, sha256, target_col
