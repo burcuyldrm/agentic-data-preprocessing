@@ -1,0 +1,522 @@
+"""
+EXP-02 — A/B/C/D deney koşucusu.
+
+  python -m experiments.run_grid --client rule_based              # tam ızgara
+  python -m experiments.run_grid --client stub --smoke --datasets auto_mpg colic
+  python -m experiments.run_grid --client gemini --confirm-cost --max-total-calls 750
+
+Her koşu ayrı bir JSON dosyasına atomik yazılır; aynı komut kaldığı yerden
+sürer. Bir tohumun Mod C koşuları sonuçlanmadan Mod D koşuları başlamaz.
+Kurallar: docs/deneyler/protokol.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import multiprocessing
+import os
+import platform
+import subprocess
+import tempfile
+import time
+import traceback
+import warnings
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from datetime import datetime, timezone
+from importlib import metadata
+from pathlib import Path
+
+from experiments import CODE_ROOT, verify_code_root
+from experiments.clients import CLIENT_NAMES, ClientUnavailable, create_client
+from experiments.download_datasets import DATA_DIR, MANIFEST_PATH, load_manifest, sha256_file, verify_local
+from experiments.protocol import (
+    MAX_ATTEMPTS, MAX_LLM_CALLS, MAX_NO_IMPROVE, MODES, N_CV_SPLITS, SEEDS, SMOKE_SEED,
+    TIME_LIMIT_SECS, ProtocolError, verify_protocol,
+)
+
+ROOT        = Path(__file__).resolve().parents[1]
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+PACKAGES    = ("numpy", "pandas", "scikit-learn", "scipy", "google-genai")
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
+
+# Devam ederken değişmemesi gereken yapılandırma alanları.
+FROZEN_FIELDS = ("client", "smoke", "protocol_sha256", "manifest_sha256", "src_sha256", "packages", "python", "limits")
+
+RESULT_FIELDS = (
+    "dataset", "task_type", "seed", "mode", "client", "status", "primary_metric",
+    "cv_primary", "cv_secondary", "test_primary", "test_secondary",
+    "evaluated_attempts", "invalid_attempts", "failed_attempts", "duplicate_rejections", "loop_slots_used",
+    "best_attempt_ordinal", "best_decision_source", "first_attempt_cv", "termination_reason",
+    "duration_seconds", "strategy_calls", "provider_calls", "prompt_tokens", "output_tokens", "cost_usd",
+    "memory_hit", "memory_retrieved", "memory_top_similarity", "memory_pool_rows",
+    "train_rows", "test_rows", "test_evaluations", "convergence_warnings",
+    "split_sha256", "csv_sha256", "protocol_sha256", "src_sha256", "git_sha", "error", "previous_failures", "started_at_utc",
+)
+ATTEMPT_FIELDS = (
+    "dataset", "task_type", "seed", "mode", "client", "ordinal", "loop_attempt_number", "status", "decision_source",
+    "cv_primary", "cv_secondary", "fold_std", "duration_seconds",
+    "imputation_numeric", "imputation_categorical", "scaling_method", "encoding_method",
+    "outlier_handling", "feature_selection", "error",
+)
+
+
+# ---------------------------------------------------------------------------
+# Yardımcılar
+# ---------------------------------------------------------------------------
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def atomic_write(path: Path, text: str) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def run_key(dataset: str, seed: int, mode: str) -> str:
+    return f"{dataset}__s{seed}__{mode}"
+
+
+def source_tree_hash(root: Path = CODE_ROOT) -> str:
+    """Koşuların bağlı olduğu src/ kodunun ve veritabanı şemasının özeti."""
+    digest = hashlib.sha256()
+    files = sorted((root / "src").rglob("*.py")) + [root / "docs" / "database" / "schema.sql"]
+    for path in files:
+        digest.update(str(path.relative_to(root)).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _git(*args: str) -> str | None:
+    try:
+        return subprocess.run(
+            ["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=20, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def split_hash(prepared) -> str:
+    """Eğitim/test satır kimliklerinin ve hedef değerlerinin özeti."""
+    digest = hashlib.sha256()
+    for part in (prepared.y_train, prepared.y_test):
+        digest.update(json.dumps([[int(i), str(v)] for i, v in part.items()]).encode())
+        digest.update(b"|")
+    return digest.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Tek koşu (işçi süreci)
+# ---------------------------------------------------------------------------
+
+def _summarize_attempts(result) -> tuple[list[dict], int | None]:
+    """Değerlendirilen denemeleri sıralar; en iyi CV'ye ilk ulaşan sırayı bulur."""
+    higher = result.task_type == "classification"
+    rows, ordinal, best, best_ordinal = [], 0, None, None
+    for attempt in result.attempts:
+        evaluated = attempt.status in ("success", "failed")
+        ordinal += int(evaluated)
+        score = attempt.cv_primary_score
+        if attempt.status == "success" and (best is None or (score > best if higher else score < best)):
+            best, best_ordinal = score, ordinal
+        rows.append({
+            "ordinal": ordinal if evaluated else None,
+            "loop_attempt_number": attempt.attempt_number,
+            "status": attempt.status,
+            "decision_source": attempt.decision_source,
+            "cv_primary": score,
+            "cv_secondary": attempt.cv_secondary_score,
+            "fold_std": (attempt.feedback or {}).get("fold_std"),
+            "duration_seconds": attempt.duration_seconds,
+            "error": attempt.error_message,
+            **{k: v for k, v in attempt.strategy.items() if not k.startswith("_")},
+        })
+    return rows, best_ordinal
+
+
+def execute_run(task: dict) -> dict:
+    """Tek (veri seti, tohum, mod) koşusunu src orkestratörüyle yürütür."""
+    from experiments.memory_pool import build_pool, export_experiences
+    from src.orchestration.config import OrchestratorConfig
+    from src.orchestration.runner import Orchestrator
+
+    spec, seed, mode = task["spec"], task["seed"], task["mode"]
+    record: dict = {
+        "dataset": spec["name"], "task_type": spec["task_type"], "seed": seed, "mode": mode,
+        "client": task["client"], "csv_sha256": spec["csv_sha256"], "status": "failed", "error": None,
+        **{k: task.get(k) for k in ("protocol_sha256", "src_sha256", "git_sha")},
+        "previous_failures": task.get("previous_failures", []), "started_at_utc": _now(),
+        "attempts": [], "memory_rows": [],
+    }
+    started, client = time.time(), None
+    try:
+        verify_code_root()
+        client, tokens = create_client(task["client"], confirm_cost=task.get("confirm_cost", False))
+        orchestrator = Orchestrator(llm_client=client, config=OrchestratorConfig(
+            max_attempts=MAX_ATTEMPTS, max_consecutive_failures=MAX_NO_IMPROVE,
+            time_limit_seconds=TIME_LIMIT_SECS, random_seed=seed, experiment_mode=mode,
+            n_cv_splits=N_CV_SPLITS, max_llm_calls=MAX_LLM_CALLS,
+        ))
+
+        # Orkestratörün gerçekten kullandığı bölme gözlenir; davranış değişmez.
+        captured: dict = {}
+        original_prepare = orchestrator.analysis_agent.prepare
+
+        def _prepare(*args, **kwargs):
+            prepared = original_prepare(*args, **kwargs)
+            captured.update(split=split_hash(prepared), train=len(prepared.X_train), test=len(prepared.X_test))
+            return prepared
+
+        orchestrator.analysis_agent.prepare = _prepare
+        events: list[tuple[str, dict]] = []
+
+        with tempfile.TemporaryDirectory(prefix="deney-") as tmp, warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            db_path = str(Path(tmp) / "run.db")
+            if mode == "D":
+                record["memory_pool"] = build_pool(db_path, task["sources"], spec["csv_sha256"])
+            result = orchestrator.run(
+                task["csv_path"], spec["target"], db_path,
+                dataset_name=spec["name"], task_type=spec["task_type"],
+                emit=lambda agent, kind, message, payload=None: events.append((kind, payload or {})),
+            )
+            if mode == "C" and result.run_id is not None:
+                record["memory_rows"] = export_experiences(db_path, result.run_id)
+
+        attempts, best_ordinal = _summarize_attempts(result)
+        final = result.final_test_scores or {}
+        score = final.get("final_test_primary_score")
+        valid = result.status == "completed" and score is not None and math.isfinite(score)
+        memory = result.memory or {}
+        retrieved = memory.get("retrieved", [])
+        if spec["name"] in {r["source_dataset"] for r in retrieved}:
+            raise ProtocolError("Bellek izolasyonu ihlali: hedef veri seti geri çağrıldı.")
+        evaluated = [a for a in attempts if a["ordinal"] is not None]
+        successes = [a for a in evaluated if a["status"] == "success"]
+        best = result.best_strategy or {}
+        record.update({
+            "status": "success" if valid else "failed",
+            "error": None if valid else (result.error_message or "Nihai test skoru üretilemedi."),
+            "primary_metric": result.primary_metric,
+            "cv_primary": result.best_cv_score,
+            "cv_secondary": next((a["cv_secondary"] for a in evaluated if a["ordinal"] == best_ordinal), None),
+            "test_primary": score,
+            "test_secondary": final.get("final_test_secondary_score"),
+            "test_detail": final.get("final_test_metrics_detail"),
+            "best_strategy": best,
+            "best_decision_source": next(
+                (a["decision_source"] for a in evaluated if a["ordinal"] == best_ordinal), None),
+            "best_attempt_ordinal": best_ordinal,
+            "first_attempt_cv": successes[0]["cv_primary"] if successes else None,
+            "attempts": attempts,
+            "evaluated_attempts": len(evaluated),
+            "failed_attempts": sum(a["status"] == "failed" for a in evaluated),
+            "invalid_attempts": sum(a["status"] == "invalid" for a in attempts),
+            "duplicate_rejections": sum(
+                kind == "strategy_rejected" and p.get("reason") == "duplicate" for kind, p in events),
+            "loop_slots_used": max(
+                (p.get("attempt_number", 0) for kind, p in events if kind == "strategy_generated"), default=0),
+            "termination_reason": result.termination_reason,
+            "duration_seconds": result.total_duration_secs,
+            "strategy_calls": result.total_llm_calls,
+            "provider_calls": result.provider_calls,
+            "memory": memory or None,
+            "memory_hit": memory.get("hit") if mode == "D" else None,
+            "memory_retrieved": len(retrieved) if mode == "D" else None,
+            "memory_top_similarity": max((r["similarity"] for r in retrieved), default=None),
+            "memory_pool_rows": record.get("memory_pool", {}).get("rows"),
+            "split_sha256": captured.get("split"),
+            "train_rows": captured.get("train"),
+            "test_rows": captured.get("test"),
+            "test_evaluations": sum(kind == "final_evaluation_started" for kind, _ in events),
+            "convergence_warnings": sum(w.category.__name__ == "ConvergenceWarning" for w in caught),
+        })
+        if tokens is not None:
+            record.update(prompt_tokens=tokens.prompt_tokens, output_tokens=tokens.output_tokens)
+            if task.get("price_in") is not None and task.get("price_out") is not None:
+                record["cost_usd"] = (
+                    tokens.prompt_tokens * task["price_in"] + tokens.output_tokens * task["price_out"]) / 1e6
+    except Exception as exc:
+        record.update(status="failed", error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc()[-4000:])
+        record.setdefault("duration_seconds", time.time() - started)
+        record.setdefault("provider_calls", getattr(client, "session_provider_calls", 0))
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Izgara
+# ---------------------------------------------------------------------------
+
+class Grid:
+    """Koşu kayıtlarını yönetir; sıralama ve devam kurallarını uygular."""
+
+    def __init__(self, out_dir: Path, specs: list[dict], seeds: list[int], modes: list[str],
+                 client: str, *, pool_specs: list[dict] | None = None, options: dict | None = None,
+                 data_dir: Path = DATA_DIR) -> None:
+        self.out_dir, self.specs, self.seeds, self.modes = Path(out_dir), specs, seeds, modes
+        self.client, self.options, self.data_dir = client, options or {}, data_dir
+        # Havuz, koşulan alt küme ne olursa olsun bütün veri setlerini kapsar.
+        self.pool_specs = pool_specs or specs
+
+    def path(self, dataset: str, seed: int, mode: str) -> Path:
+        return self.out_dir / "runs" / f"{run_key(dataset, seed, mode)}.json"
+
+    def load(self, dataset: str, seed: int, mode: str) -> dict | None:
+        path = self.path(dataset, seed, mode)
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+    def pending(self, modes: list[str], retry_failed: bool = False) -> list[dict]:
+        tasks = []
+        for seed in self.seeds:
+            for spec in self.specs:
+                for mode in modes:
+                    existing = self.load(spec["name"], seed, mode)
+                    if existing and not (retry_failed and existing["status"] == "failed"):
+                        continue
+                    previous = []
+                    if existing:
+                        previous = existing.get("previous_failures", []) + [
+                            {"error": existing["error"], "started_at_utc": existing["started_at_utc"],
+                             "provider_calls": existing.get("provider_calls") or 0}]
+                    tasks.append({
+                        **self.options, "spec": spec, "seed": seed, "mode": mode, "client": self.client,
+                        "csv_path": str(verify_local(spec, self.data_dir)), "previous_failures": previous,
+                    })
+        return tasks
+
+    def attach_sources(self, task: dict) -> dict:
+        """Mod D görevine havuzu ekler; eksik Mod C koşusu varsa reddeder."""
+        from experiments.memory_pool import select_sources
+
+        seed, spec = task["seed"], task["spec"]
+        records, missing = [], []
+        for source in self.pool_specs:
+            rec = self.load(source["name"], seed, "C")
+            (records.append(rec) if rec else missing.append(source["name"]))
+        if missing:
+            raise ProtocolError(f"Tohum {seed}: Mod C koşuları eksik ({', '.join(missing)}); Mod D başlatılamaz.")
+        return {**task, "sources": select_sources(records, spec["name"], spec["csv_sha256"], seed)}
+
+    def provider_calls_spent(self) -> int:
+        """Bu klasörde bugüne kadar yapılan sağlayıcı çağrıları (yinelenenler dahil)."""
+        return sum(
+            int(r.get("provider_calls") or 0) + sum(p.get("provider_calls", 0) for p in r.get("previous_failures", []))
+            for r in self.records()
+        )
+
+    def records(self) -> list[dict]:
+        order = {s["name"]: i for i, s in enumerate(self.pool_specs)}
+        rows = [json.loads(p.read_text(encoding="utf-8")) for p in (self.out_dir / "runs").glob("*.json")]
+        return sorted(rows, key=lambda r: (order.get(r["dataset"], 999), r["seed"], r["mode"]))
+
+    def execute(self, tasks: list[dict], workers: int, max_total_calls: int | None = None) -> None:
+        if not tasks:
+            return
+        queue, running = list(tasks), {}
+        context = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+            while queue or running:
+                while queue and len(running) < workers:
+                    if max_total_calls is not None:
+                        worst_case = self.provider_calls_spent() + (len(running) + 1) * MAX_LLM_CALLS
+                        if worst_case > max_total_calls:
+                            break
+                    task = queue.pop(0)
+                    running[pool.submit(execute_run, task)] = task
+                if not running:
+                    print(f"DURDU: --max-total-calls sınırı ({max_total_calls}); {len(queue)} koşu başlatılmadı.")
+                    return
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in done:
+                    task = running.pop(future)
+                    record = future.result()  # işçi çökmesi burada yükselir; kayıt yazılmaz
+                    atomic_write(self.path(record["dataset"], record["seed"], record["mode"]),
+                                 json.dumps(record, ensure_ascii=False, default=str))
+                    print(f"[{_now()}] {run_key(record['dataset'], record['seed'], record['mode']):<36} "
+                          f"{record['status']:<8} {record.get('duration_seconds') or 0:7.1f} sn  "
+                          f"{record.get('error') or ''}", flush=True)
+
+    def run(self, workers: int, retry_failed: bool = False, max_total_calls: int | None = None) -> None:
+        first = [m for m in self.modes if m != "D"]
+        if retry_failed and "C" in self.modes:
+            # Yinelenen C koşusu havuzu değiştirir; o tohumun eski D sonuçları geçersiz kalır.
+            for seed in self.seeds:
+                c_failed = any((self.load(s["name"], seed, "C") or {}).get("status") == "failed" for s in self.specs)
+                if c_failed and any(self.load(s["name"], seed, "D") for s in self.pool_specs):
+                    raise ProtocolError(
+                        f"Tohum {seed}: Mod D bu havuzla koşulmuş; başarısız Mod C yalnızca yeni bir --out ile yinelenebilir.")
+        self.execute(self.pending(first, retry_failed), workers, max_total_calls)
+        if "D" in self.modes:
+            tasks = [self.attach_sources(t) for t in self.pending(["D"], retry_failed)]
+            self.execute(tasks, workers, max_total_calls)
+
+
+def verify_records(records: list[dict]) -> list[str]:
+    """Bölme eşleşmesini, tek test kullanımını ve bellek izolasyonunu denetler."""
+    problems, splits = [], {}
+    for rec in records:
+        if rec["status"] != "success":
+            continue
+        key = run_key(rec["dataset"], rec["seed"], rec["mode"])
+        splits.setdefault((rec["dataset"], rec["seed"]), {}).setdefault(rec["split_sha256"], []).append(rec["mode"])
+        if rec["client"] != "gemini" and rec["provider_calls"]:
+            problems.append(f"{key}: deterministik kolda sağlayıcı çağrısı yapıldı.")
+        if rec["test_evaluations"] != 1:
+            problems.append(f"{key}: test bölümü {rec['test_evaluations']} kez kullanıldı.")
+        if rec["mode"] == "D" and rec["dataset"] in rec["memory_pool"]["source_datasets"]:
+            problems.append(f"{key}: bellek havuzunda hedef veri seti var.")
+        if rec["mode"] != "D" and rec.get("memory"):
+            problems.append(f"{key}: Mod {rec['mode']} belleği okudu.")
+    problems += [f"{d} s{s}: yöntemler farklı bölme kullandı: {v}" for (d, s), v in splits.items() if len(v) > 1]
+    return problems
+
+
+def _csv_text(fields: tuple[str, ...], rows: list[dict]) -> str:
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue()
+
+
+def export(out_dir: Path, records: list[dict]) -> None:
+    """results.csv, attempts.csv ve results.json dosyalarını yazar."""
+    rows = [{**r, "previous_failures": len(r.get("previous_failures", []))} for r in records]
+    attempts = [
+        {**a, **{k: r[k] for k in ("dataset", "task_type", "seed", "mode", "client")}}
+        for r in records for a in r["attempts"]
+    ]
+    atomic_write(out_dir / "results.csv", _csv_text(RESULT_FIELDS, rows))
+    atomic_write(out_dir / "attempts.csv", _csv_text(ATTEMPT_FIELDS, attempts))
+    atomic_write(out_dir / "results.json", json.dumps(records, ensure_ascii=False, indent=1, default=str))
+
+
+def build_config(client: str, smoke: bool, specs: list[dict]) -> dict:
+    return {
+        "client": client, "smoke": smoke,
+        "protocol_sha256": verify_protocol(),
+        "manifest_sha256": sha256_file(MANIFEST_PATH),
+        "src_sha256": source_tree_hash(),
+        "src_file": verify_code_root(),
+        "packages": {p: metadata.version(p) for p in PACKAGES},
+        "python": platform.python_version(),
+        "limits": {
+            "max_attempts": MAX_ATTEMPTS, "max_consecutive_no_improvement": MAX_NO_IMPROVE,
+            "time_limit_seconds": TIME_LIMIT_SECS, "max_llm_calls": MAX_LLM_CALLS, "cv_splits": N_CV_SPLITS,
+        },
+        "planned": {
+            "datasets": [s["name"] for s in specs],
+            "seeds": [SMOKE_SEED] if smoke else list(SEEDS), "modes": list(MODES),
+        },
+        "platform": platform.platform(),
+        "git_sha": _git("rev-parse", "HEAD"),
+        "git_dirty": bool(_git("status", "--porcelain")),
+        "created_at_utc": _now(),
+    }
+
+
+def ensure_config(out_dir: Path, config: dict) -> dict:
+    """İlk koşuda yapılandırmayı yazar; devam ederken dondurulmuş alanları karşılaştırır."""
+    path = Path(out_dir) / "config.json"
+    if not path.is_file():
+        atomic_write(path, json.dumps(config, ensure_ascii=False, indent=2))
+        return config
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    changed = [f for f in FROZEN_FIELDS if saved.get(f) != config.get(f)]
+    if changed:
+        raise ProtocolError(
+            f"{out_dir} farklı bir yapılandırmayla başlatılmış ({', '.join(changed)}). "
+            "Sonuçları karıştırmamak için yeni bir --out klasörü kullanın."
+        )
+    return saved
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--client", required=True, choices=CLIENT_NAMES)
+    parser.add_argument("--smoke", action="store_true", help="Altyapı denetimi: ayrı tohum ve klasör; sonuç sayılmaz.")
+    parser.add_argument("--datasets", nargs="+", help="Alt küme (varsayılan: hepsi).")
+    parser.add_argument("--seeds", nargs="+", type=int, help="Protokol tohumlarının alt kümesi.")
+    parser.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))
+    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--threads", type=int, default=1, choices=(1, 2), help="İşçi başına iş parçacığı.")
+    parser.add_argument("--retry-failed", action="store_true")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--confirm-cost", action="store_true", help="Yalnızca gemini: ücretli çağrıları onayla.")
+    parser.add_argument("--max-total-calls", type=int, help="Yalnızca gemini: toplam sağlayıcı çağrısı üst sınırı.")
+    parser.add_argument("--price-in", type=float, help="1 milyon girdi token'ı için USD.")
+    parser.add_argument("--price-out", type=float, help="1 milyon çıktı token'ı için USD.")
+    args = parser.parse_args(argv)
+    if args.client == "stub" and not args.smoke:
+        parser.error("stub istemcisi yalnızca --smoke ile kullanılır (protokol 6. bölüm).")
+    if args.client == "gemini" and not (args.confirm_cost and args.max_total_calls):
+        parser.error("gemini ücretlidir: --confirm-cost ve --max-total-calls birlikte zorunludur.")
+    if args.smoke and args.seeds:
+        parser.error("--smoke kendi tohumunu kullanır; --seeds verilemez.")
+    if args.seeds and set(args.seeds) - set(SEEDS):
+        parser.error(f"Yalnızca protokol tohumları kullanılabilir: {SEEDS}")
+    if args.workers < 1:
+        parser.error("--workers en az 1 olmalı.")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    all_specs = load_manifest()
+    names = args.datasets or [s["name"] for s in all_specs]
+    unknown = set(names) - {s["name"] for s in all_specs}
+    if unknown:
+        print(f"Bilinmeyen veri seti: {', '.join(sorted(unknown))}")
+        return 2
+    specs = [s for s in all_specs if s["name"] in names]
+    pool_specs = specs if args.smoke else all_specs
+    out_dir = args.out or RESULTS_DIR / (f"smoke_{args.client}" if args.smoke else args.client)
+
+    # numpy yüklenmeden önce işçilere aktarılmalı (spawn ortamı devralır).
+    for var in THREAD_VARS:
+        os.environ[var] = str(args.threads)
+    if args.client != "gemini":
+        # Deterministik kollar sağlayıcı yapılandırmasını ve yanıt önbelleğini hiç görmez.
+        for var in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_CACHE_PATH"):
+            os.environ.pop(var, None)
+    try:
+        create_client(args.client, confirm_cost=args.confirm_cost)
+        config = ensure_config(out_dir, build_config(args.client, args.smoke, pool_specs))
+        grid = Grid(
+            out_dir, specs, [SMOKE_SEED] if args.smoke else sorted(args.seeds or SEEDS, key=SEEDS.index), args.modes,
+            args.client, pool_specs=pool_specs,
+            options={**{k: config[k] for k in ("protocol_sha256", "src_sha256", "git_sha")}, "confirm_cost": args.confirm_cost, "price_in": args.price_in, "price_out": args.price_out},
+        )
+        try:
+            grid.run(args.workers, args.retry_failed, args.max_total_calls)
+        finally:
+            records = grid.records()
+            export(out_dir, records)
+    except (ProtocolError, ClientUnavailable) as exc:
+        print(f"HATA: {exc}")
+        return 2
+
+    problems = verify_records(records)
+    if source_tree_hash() != config["src_sha256"]:
+        problems.append("src/ ağacı koşu sırasında değişti.")
+    for problem in problems:
+        print(f"PROTOKOL İHLALİ: {problem}")
+    failed = sum(r["status"] != "success" for r in records)
+    print(f"{len(records)} kayıt, {failed} başarısız, {len(problems)} protokol ihlali → {out_dir}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

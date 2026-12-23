@@ -1,0 +1,4 @@
+# Duman testi çıktıları ve koşu başına ara kayıtlar depoya eklenmez.
+smoke_*/
+*/runs/
+*.tmp
