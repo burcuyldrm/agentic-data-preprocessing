@@ -131,7 +131,6 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                 request["query"], db_path,
                 constraints=constraints,
                 sources=request.get("sources"),
-                llm_budget=2,
                 require_target=True,
                 user_target=target,
             )

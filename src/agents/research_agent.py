@@ -10,7 +10,7 @@ Kullanıcı doğal dil sorgusunu alır:
   6. Veri setini datasets tablosuna kaydeder.
   7. Mevcut analiz boru hattına teslim edilecek dataset_id döndürür.
 
-LLM bütçesi: begin_session(2) → slot 1 niyet çıkarma, slot 2 aday değerlendirme.
+LLM bütçesi: en fazla 4 çağrı → niyet çıkarma, aday değerlendirme ve geçici hatalarda yeniden deneme.
 
 Fallback politikası:
   - LLM_FALLBACK_ENABLED=false: Gerçek sağlayıcı başarısız olursa agent DURUR.
@@ -49,7 +49,7 @@ from src.persistence.db import init_db
 logger = logging.getLogger(__name__)
 
 _DEFAULT_STORAGE_DIR = "data/research"
-_LLM_BUDGET_RESEARCH = 2  # slot 1: niyet, slot 2: aday değerlendirme
+_LLM_BUDGET_RESEARCH = 4  # niyet + aday değerlendirme; kalanı geçici hatalarda yeniden deneme
 
 # Aday başına bir metadata isteği gerektiğinden yalnızca gösterilecek adaylar sorgulanır.
 _SHOWN_CANDIDATES     = 10
@@ -191,7 +191,7 @@ class ResearchAgent:
             sources:     ["openml", "uci"] alt kümesi (varsayılan: ikisi).
             search_only: True → indirme/kayıt yapılmaz; sıralı adaylar döner
                          (kullanıcı adayı arayüzden seçer).
-            llm_budget:  Paylaşılan iş akışı bütçesinden araştırmaya ayrılan çağrı (≤2).
+            llm_budget:  Paylaşılan iş akışı bütçesinden araştırmaya ayrılan çağrı (≤4).
             require_target: True → kullanılabilir hedef sütunu olmayan aday atlanır
                          (analiz kullanıcıya sormadan başlayacaksa).
             user_target: Kullanıcının seçtiği hedef; adayın kendi hedefinin yerine geçer.

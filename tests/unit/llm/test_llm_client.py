@@ -7,6 +7,7 @@ create_llm_client, OpenAILLMClient retry/fallback, GeminiLLMClient davranışlar
 
 import json
 import threading
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1358,6 +1359,43 @@ class TestGeminiExtractResearchIntent:
         assert result["task_type"] == "classification"
         assert "heart" in result["keywords"]
         assert result["domain"] == "medical"
+
+    @staticmethod
+    def _failing_client(max_retries, side_effect):
+        client = _make_gemini_client()
+        client._errors.ClientError = type("ClientError", (Exception,), {})
+        client._errors.ServerError = type("ServerError", (Exception,), {})
+        client._config = replace(client._config, max_retries=max_retries)
+        client._client.models.generate_content.side_effect = side_effect(client)
+        return client
+
+    def test_transient_error_is_retried(self):
+        ok = MagicMock(text=json.dumps({"task_type": "classification", "keywords": ["heart"]}))
+        client = self._failing_client(4, lambda c: [c._errors.ServerError("503"), ok])
+        client.begin_session(4)
+        with patch("src.llm_client.time.sleep"):
+            result = client.extract_research_intent("heart disease")
+        assert result is not None and result["keywords"] == ["heart"]
+        assert client._client.models.generate_content.call_count == 2
+
+    @pytest.mark.parametrize("max_retries,budget,calls", [(0, 4, 1), (2, 4, 3), (9, 4, 4)])
+    def test_retries_stop_at_limit_and_budget(self, max_retries, budget, calls):
+        client = self._failing_client(max_retries, lambda c: c._errors.ServerError("503"))
+        client.begin_session(budget)
+        with patch("src.llm_client.time.sleep"):
+            assert client.extract_research_intent("heart disease") is None
+        assert client._client.models.generate_content.call_count == calls
+        assert client.last_call_error_reason == "server_error_503"
+
+    def test_request_error_is_not_retried(self):
+        def bad_request(c):
+            exc = c._errors.ClientError("400")
+            exc.code = 400
+            return exc
+        client = self._failing_client(4, bad_request)
+        client.begin_session(4)
+        assert client.extract_research_intent("heart disease") is None
+        assert client._client.models.generate_content.call_count == 1
 
     def test_budget_exhausted_returns_none(self):
         client = _make_gemini_client()

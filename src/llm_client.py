@@ -801,6 +801,11 @@ def _get_retry_after(exc: Exception) -> Optional[float]:
     return None
 
 
+def _backoff_seconds(exc: Exception, delay: float) -> float:
+    """Yeniden denemeden önceki bekleme; yayılma eşzamanlı işlerin birlikte yinelemesini önler."""
+    return min(_get_retry_after(exc) or delay * random.uniform(1.0, 1.25), 30.0)
+
+
 # ---------------------------------------------------------------------------
 # Kalıcı yanıt önbelleği (isteğe bağlı)
 # ---------------------------------------------------------------------------
@@ -1103,9 +1108,7 @@ class _ProviderLLMClient(LLMClient):
                     logger.error("LLM beklenmeyen hata: %s (%s)", type(exc).__name__, s.last_error_reason)
                     break
                 failures   += 1
-                retry_after = _get_retry_after(exc)
-                # Yayılma (jitter) eşzamanlı işlerin aynı anda yeniden denemesini önler.
-                sleep_secs  = min(retry_after if retry_after else delay * random.uniform(1.0, 1.25), 30.0)
+                sleep_secs  = _backoff_seconds(exc, delay)
                 logger.warning(
                     "LLM geçici hata (deneme %d/%d): %s (%s).",
                     failures, self._config.max_retries + 1, type(exc).__name__, s.last_error_reason,
@@ -1409,7 +1412,10 @@ class GeminiLLMClient(_ProviderLLMClient):
 
     def _call_api(self, system_prompt: str, user_prompt: str, purpose: str = "research") -> Optional[str]:
         """
-        Bütçe kontrolü yaparak tek bir Gemini API çağrısı yapar (yeniden deneme yok).
+        Bütçe kontrolü yaparak Gemini API çağrısı yapar.
+
+        Geçici hatalar LLM_MAX_RETRIES kadar ve bütçe elverdiğince yinelenir;
+        her girişim bütçeden düşülür.
 
         extract_research_intent() ve evaluate_candidates() tarafından kullanılır.
         Önbellek isabeti bütçe tüketmez. Bütçe tükenirse None döner ve exhausted
@@ -1424,16 +1430,27 @@ class GeminiLLMClient(_ProviderLLMClient):
             return cached
         if not self._reserve_call():
             return None
-        try:
-            raw, usage = self._invoke_recorded(system_prompt, user_prompt, purpose)
-        except Exception as exc:
-            if self._error_kind(exc) == "auth":
-                raise LLMConfigurationError(
-                    "Gemini API anahtarı geçersiz veya eksik."
-                ) from exc
-            s.last_error_reason = self._error_reason(exc)
-            logger.warning("Gemini çağrı hatası (%s): %s", s.last_error_reason, type(exc).__name__)
-            return None
+        delay, failures = 1.0, 0
+        while True:
+            try:
+                raw, usage = self._invoke_recorded(system_prompt, user_prompt, purpose)
+                break
+            except Exception as exc:
+                kind = self._error_kind(exc)
+                if kind == "auth":
+                    raise LLMConfigurationError(
+                        "Gemini API anahtarı geçersiz veya eksik."
+                    ) from exc
+                failures += 1
+                s.last_error_reason = self._error_reason(exc)
+                logger.warning("Gemini çağrı hatası (%s): %s", s.last_error_reason, type(exc).__name__)
+                # Bütçe bittiyse rezervasyon denenmez; böylece gerçek hata nedeni korunur.
+                if kind != "transient" or failures > self._config.max_retries or s.calls >= s.budget:
+                    return None
+                time.sleep(_backoff_seconds(exc, delay))
+                delay = min(delay * 2, 30.0)
+                if not self._reserve_call():
+                    return None
         try:
             if isinstance(json.loads(raw), dict):
                 self._cache_put(system_prompt, user_prompt, raw, usage)
