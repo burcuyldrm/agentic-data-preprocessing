@@ -136,7 +136,8 @@ class TestUCIErrorsAndMetadata:
 
     def test_enrich_fills_size_target_and_leaves_license_unknown(self):
         c = DatasetCandidate(name="Heart Disease", source="uci", source_id="45")
-        with patch("src.agents.uci_provider.fetch_json", return_value=_metadata()):
+        with patch("src.agents.uci_provider.fetch_json", return_value=_metadata()), \
+             patch("src.agents.uci_provider.fetch_text", side_effect=DownloadError("sayfa yok")):
             c = enrich_uci_candidate(c)
         assert (c.row_count, c.feature_count, c.default_target) == (303, 13, "num")
         assert c.reported_task_type == "classification"
@@ -146,7 +147,8 @@ class TestUCIErrorsAndMetadata:
     def test_multiple_tasks_do_not_claim_one(self):
         c = DatasetCandidate(name="Wine", source="uci", source_id="186")
         with patch("src.agents.uci_provider.fetch_json",
-                   return_value=_metadata(tasks=["Classification", "Regression"])):
+                   return_value=_metadata(tasks=["Classification", "Regression"])), \
+             patch("src.agents.uci_provider.fetch_text", return_value=""):
             assert enrich_uci_candidate(c).reported_task_type is None
 
 

@@ -50,6 +50,8 @@ class DatasetCandidate(BaseModel):
     default_target: Optional[str] = None
     # Kaynak metadata'sında yoksa None kalır; hiçbir değer tahmin edilmez.
     license: Optional[str] = None
+    # Lisansın okunduğu kaynak adresi (lisans bilinmiyorsa anlam taşımaz).
+    license_source: Optional[str] = None
     # not_fetched: ayrıntı istenmedi | fetched: alındı | unavailable: kaynak yanıt vermedi
     metadata_status: Literal["not_fetched", "fetched", "unavailable"] = "not_fetched"
 
@@ -89,6 +91,11 @@ class ResearchResult(BaseModel):
     file_path: Optional[str] = None
     row_count: Optional[int] = None
     column_count: Optional[int] = None
+    # Yalnızca kaynağın bildirdiği lisans; bilinmiyorsa None / "unknown".
+    license: Optional[str] = None
+    license_status: Literal["known", "unknown"] = "unknown"
+    license_source: Optional[str] = None
+    source_url: Optional[str] = None
     suggested_target: Optional[str] = None
     # Aynı içerik (SHA-256) daha önce kayıtlıysa True; dataset_id mevcut kayıttır.
     already_registered: bool = False

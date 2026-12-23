@@ -152,6 +152,7 @@ def enrich_openml_candidate(candidate: DatasetCandidate) -> DatasetCandidate:
     text = desc.get("description")
     return candidate.model_copy(update={
         "license": None if licence.lower() in _UNSPECIFIED_LICENSES else licence,
+        "license_source": f"{_API_BASE}/data/{int(candidate.source_id)}",
         "default_target": ", ".join(_names(desc.get("default_target_attribute"))) or None,
         "description": candidate.description or (text[:2000] if isinstance(text, str) and text else None),
         "metadata_status": "fetched",

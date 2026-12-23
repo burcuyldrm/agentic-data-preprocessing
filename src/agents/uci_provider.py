@@ -5,6 +5,7 @@ Keşif, metadata ve CSV indirme UCI'ın resmi API'sinden güvenli indirici
 (HTTPS + allowlist + boyut sınırı + yeniden deneme) ile yapılır:
   Arama:    https://archive.ics.uci.edu/api/datasets/list?filter=python&search=<kw>
   Metadata: https://archive.ics.uci.edu/api/dataset?id=<id>  (data_url alanı CSV'yi gösterir)
+  Lisans:   https://archive.ics.uci.edu/dataset/<id>  (API lisans vermez; sayfanın License bölümü okunur)
 
 `ucimlrepo` paketi kullanılmaz: kendi HTTP katmanı bu güvenceleri uygulamaz.
 Ağ hatası durumunda arama boş liste, indirme DownloadError ile sonuçlanır.
@@ -12,14 +13,16 @@ Ağ hatası durumunda arama boş liste, indirme DownloadError ile sonuçlanır.
 
 from __future__ import annotations
 
+import html
 import logging
 import os
+import re
 import urllib.parse
 from typing import Optional
 
 import pandas as pd
 
-from src.agents.downloader import DownloadError, download_url_to_tempfile, fetch_json
+from src.agents.downloader import DownloadError, download_url_to_tempfile, fetch_json, fetch_text
 from src.agents.schemas import DatasetCandidate, ResearchIntent
 from src.agents.validator import store_dataframe, validate_csv
 
@@ -27,6 +30,11 @@ logger = logging.getLogger(__name__)
 
 _UCI_API_LIST_URL    = "https://archive.ics.uci.edu/api/datasets/list"
 _UCI_API_DATASET_URL = "https://archive.ics.uci.edu/api/dataset"
+_UCI_PAGE_URL        = "https://archive.ics.uci.edu/dataset"
+_MAX_PAGE_BYTES      = 3 * 1024 * 1024
+
+_LICENSE_SECTION  = re.compile(r">\s*License\s*</h\d>(.*?)</div>", re.DOTALL | re.IGNORECASE)
+_LICENSE_SENTENCE = re.compile(r"\blicensed under an? (.{2,200}?) license\b", re.IGNORECASE)
 
 
 def _task_from_text(text: str) -> Optional[str]:
@@ -122,15 +130,39 @@ def _positive_int(value) -> Optional[int]:
     return value if isinstance(value, int) and value > 0 else None
 
 
+def _license_from_page(page: str) -> Optional[str]:
+    """
+    Veri seti sayfasının License bölümünde açıkça adı verilen lisans.
+
+    Bölüm yoksa veya lisans adı vermiyorsa (ör. "See linked dataset for
+    licensing information.") None döner; varsayılan lisans varsayılmaz.
+    """
+    section = _LICENSE_SECTION.search(page)
+    if not section:
+        return None
+    text = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", section[1])).split())
+    sentence = _LICENSE_SENTENCE.search(text)
+    return sentence[1].strip() if sentence else None
+
+
+def _fetch_license(source_id: str) -> tuple[Optional[str], Optional[str]]:
+    """(lisans, okunduğu adres); sayfa alınamazsa lisans bilinmiyor kalır."""
+    url = f"{_UCI_PAGE_URL}/{int(source_id)}"
+    try:
+        licence = _license_from_page(fetch_text(url, max_bytes=_MAX_PAGE_BYTES, max_retries=1))
+    except DownloadError as exc:
+        logger.warning("UCI lisans bilgisi alınamadı (%s): %s", source_id, exc)
+        return None, None
+    return licence, url
+
+
 def enrich_uci_candidate(candidate: DatasetCandidate) -> DatasetCandidate:
     """
-    Boyut, hedef değişken ve görev türünü UCI metadata'sından doldurur.
-
-    UCI API'si şu an lisans alanı döndürmüyor; alan yoksa lisans "bilinmiyor" kalır.
+    Boyut, hedef ve görev türünü UCI metadata'sından, lisansı veri seti sayfasından doldurur.
     """
     meta = _fetch_metadata(candidate.source_id, max_retries=1)
     tasks = {t for t in (_task_from_text(str(t)) for t in meta.get("tasks") or []) if t}
-    licence = meta.get("license")
+    licence, license_source = _fetch_license(candidate.source_id)
     return candidate.model_copy(update={
         "row_count": _positive_int(meta.get("num_instances")),
         "feature_count": _positive_int(meta.get("num_features")),
@@ -138,7 +170,8 @@ def enrich_uci_candidate(candidate: DatasetCandidate) -> DatasetCandidate:
         "description": candidate.description or (str(meta.get("abstract") or "").strip() or None),
         # Birden fazla görev türü bildirilmişse tek tür iddia edilmez.
         "reported_task_type": tasks.pop() if len(tasks) == 1 else None,
-        "license": licence.strip() or None if isinstance(licence, str) else None,
+        "license": licence,
+        "license_source": license_source,
         "metadata_status": "fetched",
     })
 

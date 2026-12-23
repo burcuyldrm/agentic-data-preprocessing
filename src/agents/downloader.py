@@ -223,6 +223,16 @@ def download_url_to_tempfile(
     raise AssertionError("ulaşılamaz")  # pragma: no cover
 
 
+def fetch_text(url: str, *, max_bytes: int, max_retries: int = MAX_RETRIES) -> str:
+    """Güvenli indiriciyle metin/HTML yanıtı alır."""
+    path, _ = download_url_to_tempfile(url, suffix=".txt", max_bytes=max_bytes, max_retries=max_retries)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    finally:
+        os.unlink(path)
+
+
 def fetch_json(url: str, *, max_retries: int = MAX_RETRIES) -> Any:
     """Güvenli indiriciyle JSON yanıtı alır; geçersiz JSON → DownloadError."""
     path, _ = download_url_to_tempfile(url, suffix=".json", max_retries=max_retries)

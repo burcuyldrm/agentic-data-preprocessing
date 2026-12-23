@@ -47,7 +47,13 @@ CREATE TABLE IF NOT EXISTS datasets (
     download_status   TEXT    NOT NULL DEFAULT 'pending'
                               CHECK (download_status IN
                                      ('pending', 'downloading', 'ready', 'failed', 'invalid')),
-    created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- Lisans yalnızca kaynağın bildirdiği metindir; bildirilmemişse NULL ve 'unknown'
+    license           TEXT,
+    license_status    TEXT    NOT NULL DEFAULT 'unknown'
+                              CHECK (license_status IN ('known', 'unknown')),
+    license_source    TEXT,                      -- lisansın okunduğu adres
+    source_url        TEXT                       -- veri setinin kaynak sayfası
 );
 
 CREATE INDEX IF NOT EXISTS idx_datasets_source ON datasets (source, source_dataset_id);

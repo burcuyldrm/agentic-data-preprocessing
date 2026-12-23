@@ -982,6 +982,18 @@ class ResearchAgent:
                    {"name": candidate.name, "rows": len(df), "columns": len(df.columns),
                     "target": suggested_target, "validation": validation})
 
+        # Lisans yalnızca sağlayıcıdan alınır (manuel seçimde istemcinin gönderdiğine güvenilmez).
+        if candidate.metadata_status != "fetched":
+            described = enrich_candidate(candidate)
+            candidate = candidate.model_copy(update={
+                "license": described.license, "license_source": described.license_source})
+        license_info = {
+            "license": candidate.license, "license_status": candidate.license_status,
+            "license_source": candidate.license_source if candidate.license else None,
+            "source_url": candidate.source_url,
+        }
+        events.append(f"Lisans: {candidate.license or 'bilinmiyor / doğrulanmadı'}")
+
         if db_path is None:
             events.append("DB yolu belirtilmedi; veri seti kayıt atlandı.")
             return ResearchResult(
@@ -992,6 +1004,7 @@ class ResearchAgent:
                 file_path=file_path,
                 row_count=len(df),
                 column_count=len(df.columns),
+                **license_info,
                 suggested_target=suggested_target,
                 events=events,
                 validation=validation,
@@ -1031,6 +1044,7 @@ class ResearchAgent:
             file_path=file_path,
             row_count=len(df),
             column_count=len(df.columns),
+            **license_info,
             suggested_target=suggested_target,
             already_registered=already_registered,
             events=events,

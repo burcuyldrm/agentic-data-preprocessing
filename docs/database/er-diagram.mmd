@@ -19,6 +19,10 @@ erDiagram
         TEXT download_status "NOT NULL, DEFAULT pending"
         TEXT created_at "NOT NULL"
         TEXT default_target "nullable"
+        TEXT license "nullable, kaynağın bildirdiği"
+        TEXT license_status "NOT NULL, known|unknown"
+        TEXT license_source "nullable, URL"
+        TEXT source_url "nullable, URL"
     }
 
     DATASET_PROFILES {

@@ -18,12 +18,18 @@ def save_dataset(conn: sqlite3.Connection, dataset_info: dict) -> int:
 
     dataset_info anahtarları:
       name, file_path, file_hash (SHA-256), [source], [row_count],
-      [column_count], [file_size_bytes], [source_dataset_id], [download_status]
+      [column_count], [file_size_bytes], [source_dataset_id], [download_status],
+      [license], [license_source], [source_url]
+
+    Lisans verilmezse 'unknown' kaydedilir. Aynı kaynağın lisansı bilinmeyen
+    eski kaydı, kaynak lisansı artık bildiriyorsa tamamlanır.
     """
+    licence = dataset_info.get("license") or None
+    license_source = dataset_info.get("license_source") if licence else None
     file_hash = dataset_info["file_hash"]
 
     row = conn.execute(
-        "SELECT id, source, file_path FROM datasets WHERE file_hash = ?",
+        "SELECT id, source, source_dataset_id, file_path, license_status FROM datasets WHERE file_hash = ?",
         (file_hash,),
     ).fetchone()
     if row:
@@ -38,6 +44,17 @@ def save_dataset(conn: sqlite3.Connection, dataset_info: dict) -> int:
                 (dataset_info["file_path"], row["id"]),
             )
             conn.commit()
+        if (
+            licence
+            and row["license_status"] == "unknown"
+            and (row["source"], row["source_dataset_id"])
+            == (dataset_info.get("source"), dataset_info.get("source_dataset_id"))
+        ):
+            conn.execute(
+                "UPDATE datasets SET license = ?, license_status = 'known', license_source = ? WHERE id = ?",
+                (licence, license_source, row["id"]),
+            )
+            conn.commit()
         return row["id"]
 
     cursor = conn.execute(
@@ -45,8 +62,9 @@ def save_dataset(conn: sqlite3.Connection, dataset_info: dict) -> int:
         INSERT INTO datasets (
             source, source_dataset_id, name, file_path,
             file_hash, row_count, column_count, file_size_bytes,
-            download_status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            download_status, license, license_status, license_source,
+            source_url, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             dataset_info.get("source", "upload"),
@@ -58,6 +76,10 @@ def save_dataset(conn: sqlite3.Connection, dataset_info: dict) -> int:
             dataset_info.get("column_count"),
             dataset_info.get("file_size_bytes"),
             dataset_info.get("download_status", "ready"),
+            licence,
+            "known" if licence else "unknown",
+            license_source,
+            dataset_info.get("source_url"),
             _utc_now(),
         ),
     )

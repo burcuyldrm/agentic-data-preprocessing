@@ -2,7 +2,7 @@
 
 **Proje:** Deneyim Belleği ve Özdenetim Mekanizmalarına Sahip Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi  
 **Veritabanı:** SQLite (agentic_preprocessing.db)  
-**Şema versiyonu:** 1.1 (`PRAGMA user_version = 1`)  
+**Şema versiyonu:** 1.2 (`PRAGMA user_version = 2`)  
 **Güncelleme:** 2026-12-23
 
 > Şema iki yerde tanımlıdır: temel tablolar `schema.sql`, sonradan eklenen sütunlar `src/persistence/db.py`
@@ -90,6 +90,14 @@
 | `download_status` | TEXT | — | NOT NULL | `'pending'` | İndirme durumu; izin verilen değerler aşağıda |
 | `created_at` | TEXT | — | NOT NULL | `datetime('now')` | Kayıt oluşturulma zamanı (UTC ISO8601) |
 | `default_target` | TEXT | — | NULL | — | **(migration)** Araştırma ajanının önerdiği hedef sütun |
+| `license` | TEXT | — | NULL | — | Kaynağın bildirdiği lisans metni (ör. "CC BY 4.0", OpenML'de "Public"); bilinmiyorsa NULL |
+| `license_status` | TEXT | — | NOT NULL | `'unknown'` | `known`: kaynak bildirdi, `unknown`: bilinmiyor / doğrulanmadı |
+| `license_source` | TEXT | — | NULL | — | Lisansın okunduğu adres; lisans bilinmiyorsa NULL |
+| `source_url` | TEXT | — | NULL | — | Veri setinin kaynak sayfası; yüklemeler için NULL |
+
+**Lisans:** OpenML'de `licence` metadata alanından, UCI'da veri seti sayfasının License bölümünden alınır (UCI API'si lisans vermez). Tahmin yapılmaz; kullanıcı yüklemeleri her zaman `unknown` kaydedilir. `known`, kaynağın beyanıdır, hukuki bir doğrulama değildir.
+
+**Geriye uyumluluk:** Lisans sütunları `schema.sql` içindedir, eski veritabanlarına açılışta eklenir. Eski kayıtlar `unknown` kalır; OpenML/UCI kayıtlarının `source_url` alanı kaynak kimliğinden bir kez doldurulur (`user_version` 1 → 2). Aynı veri seti yeniden araştırılırsa bilinmeyen lisans tamamlanır.
 
 **`download_status` izin verilen değerler:**
 

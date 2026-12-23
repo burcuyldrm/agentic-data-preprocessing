@@ -173,6 +173,9 @@ def register_dataset(
         "column_count":      len(df.columns),
         "file_size_bytes":   file_size,
         "download_status":   "ready",
+        "license":           candidate.license,
+        "license_source":    candidate.license_source,
+        "source_url":        candidate.source_url,
     })
     if suggested_target:
         conn.execute(

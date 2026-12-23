@@ -18,6 +18,8 @@ _SYSTEM_USER_EMAIL = "system@local"
 
 # PRAGMA user_version: dataset_access geriye dönük doldurması yapıldı.
 _ACCESS_SCHEMA_VERSION = 1
+# datasets.source_url geriye dönük doldurması yapıldı (lisans 'unknown' kalır).
+_LICENSE_SCHEMA_VERSION = 2
 
 
 _COLUMN_MIGRATIONS = [
@@ -38,6 +40,11 @@ _COLUMN_MIGRATIONS = [
     ("analysis_runs",    "protocol_json",        "TEXT"),
     ("analysis_runs",    "termination_reason",   "TEXT"),
     ("datasets",         "default_target",       "TEXT"),
+    ("datasets",         "license",              "TEXT"),
+    ("datasets",         "license_status",
+     "TEXT NOT NULL DEFAULT 'unknown' CHECK (license_status IN ('known', 'unknown'))"),
+    ("datasets",         "license_source",       "TEXT"),
+    ("datasets",         "source_url",           "TEXT"),
 ]
 
 # Birleşik iş akışı alanları (async_jobs genişletmesi).
@@ -157,6 +164,36 @@ def _backfill_dataset_access(conn: sqlite3.Connection) -> None:
         raise
 
 
+def _backfill_source_urls(conn: sqlite3.Connection) -> None:
+    """
+    Eski OpenML/UCI kayıtlarının kaynak sayfası adresini BİR KEZ doldurur (user_version 1 → 2).
+
+    Adres kayıtlı kaynak kimliğinden türetilir. Lisans kaynağa sorulmadan
+    bilinemeyeceği için 'unknown' bırakılır.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= _LICENSE_SCHEMA_VERSION:
+        return
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Kilidi beklerken başka bir bağlantı tamamlamış olabilir.
+        if conn.execute("PRAGMA user_version").fetchone()[0] < _LICENSE_SCHEMA_VERSION:
+            conn.execute(
+                """
+                UPDATE datasets SET source_url =
+                    CASE source WHEN 'openml' THEN 'https://www.openml.org/d/'
+                                ELSE 'https://archive.ics.uci.edu/dataset/' END || source_dataset_id
+                WHERE source IN ('openml', 'uci') AND source_url IS NULL
+                  AND source_dataset_id <> '' AND source_dataset_id NOT GLOB '*[^0-9]*'
+                """
+            )
+            conn.execute(f"PRAGMA user_version = {_LICENSE_SCHEMA_VERSION}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def init_db(db_path: str) -> sqlite3.Connection:
     """
     Veritabanı bağlantısı açar, şemayı uygular ve bağlantıyı döndürür.
@@ -181,6 +218,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
     # Mevcut veritabanlarına AI-03 sütunlarını ekle.
     _run_migrations(conn)
     _backfill_dataset_access(conn)
+    _backfill_source_urls(conn)
 
     # FR-01 tamamlanana kadar sistem kullanıcısını hazır tut.
     conn.execute(
