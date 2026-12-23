@@ -3,11 +3,11 @@ EXP-02 — A/B/C/D deney koşucusu.
 
   python -m experiments.run_grid --client rule_based              # tam ızgara
   python -m experiments.run_grid --client stub --smoke --datasets auto_mpg colic
-  python -m experiments.run_grid --client gemini --confirm-cost --max-total-calls 750
+  python -m experiments.run_grid --client gemini --confirm-cost --max-total-calls 500 --prior-calls 11 --workers 1
 
 Her koşu ayrı bir JSON dosyasına atomik yazılır; aynı komut kaldığı yerden
 sürer. Bir tohumun Mod C koşuları sonuçlanmadan Mod D koşuları başlamaz.
-Kurallar: docs/deneyler/protokol.md
+Gemini kolu tohum tohum tam bloklar halinde koşar. Kurallar: docs/deneyler/protokol.md
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
-from experiments import CODE_ROOT, verify_code_root
+from experiments import CODE_ROOT, gemini, verify_code_root
 from experiments.clients import CLIENT_NAMES, ClientUnavailable, create_client
 from experiments.download_datasets import DATA_DIR, MANIFEST_PATH, load_manifest, sha256_file, verify_local
 from experiments.protocol import (
@@ -44,7 +44,7 @@ PACKAGES    = ("numpy", "pandas", "scikit-learn", "scipy", "google-genai")
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
 # Devam ederken değişmemesi gereken yapılandırma alanları.
-FROZEN_FIELDS = ("client", "smoke", "protocol_sha256", "manifest_sha256", "src_sha256", "packages", "python", "limits")
+FROZEN_FIELDS = ("client", "smoke", "protocol_sha256", "manifest_sha256", "src_sha256", "packages", "python", "limits", "gemini")
 
 RESULT_FIELDS = (
     "dataset", "task_type", "seed", "mode", "client", "status", "primary_metric",
@@ -52,6 +52,7 @@ RESULT_FIELDS = (
     "evaluated_attempts", "invalid_attempts", "failed_attempts", "duplicate_rejections", "loop_slots_used",
     "best_attempt_ordinal", "best_decision_source", "first_attempt_cv", "termination_reason",
     "duration_seconds", "strategy_calls", "provider_calls", "prompt_tokens", "output_tokens", "cost_usd",
+    "llm_outcome", "failed_calls", "fallback_used",
     "memory_hit", "memory_retrieved", "memory_top_similarity", "memory_pool_rows",
     "train_rows", "test_rows", "test_evaluations", "convergence_warnings",
     "split_sha256", "csv_sha256", "protocol_sha256", "src_sha256", "git_sha", "error", "previous_failures", "started_at_utc",
@@ -158,10 +159,12 @@ def execute_run(task: dict) -> dict:
         "previous_failures": task.get("previous_failures", []), "started_at_utc": _now(),
         "attempts": [], "memory_rows": [],
     }
-    started, client = time.time(), None
+    started, client, tokens, stop_reason = time.time(), None, None, None
     try:
         verify_code_root()
         client, tokens = create_client(task["client"], confirm_cost=task.get("confirm_cost", False))
+        if task["client"] == "gemini":
+            record["llm_settings"] = gemini.verify_client(client)
         orchestrator = Orchestrator(llm_client=client, config=OrchestratorConfig(
             max_attempts=MAX_ATTEMPTS, max_consecutive_failures=MAX_NO_IMPROVE,
             time_limit_seconds=TIME_LIMIT_SECS, random_seed=seed, experiment_mode=mode,
@@ -241,32 +244,53 @@ def execute_run(task: dict) -> dict:
             "test_evaluations": sum(kind == "final_evaluation_started" for kind, _ in events),
             "convergence_warnings": sum(w.category.__name__ == "ConvergenceWarning" for w in caught),
         })
-        if tokens is not None:
-            record.update(prompt_tokens=tokens.prompt_tokens, output_tokens=tokens.output_tokens)
-            if task.get("price_in") is not None and task.get("price_out") is not None:
-                record["cost_usd"] = (
-                    tokens.prompt_tokens * task["price_in"] + tokens.output_tokens * task["price_out"]) / 1e6
+        stop_reason = next((p.get("provider_error") for kind, p in reversed(events) if kind == "strategy_unavailable"), None)
     except Exception as exc:
         record.update(status="failed", error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc()[-4000:])
         record.setdefault("duration_seconds", time.time() - started)
         record.setdefault("provider_calls", getattr(client, "session_provider_calls", 0))
+    if tokens is not None:
+        _record_llm_usage(record, client, tokens, stop_reason)
     return record
+
+
+def _record_llm_usage(record: dict, client, tokens, stop_reason: str | None) -> None:
+    """Token, maliyet ve başarısız çağrıları yazar; sağlayıcı hatasıyla biten koşuyu başarısız sayar."""
+    record.update(
+        prompt_tokens=tokens.prompt_tokens, output_tokens=tokens.output_tokens,
+        cost_usd=gemini.cost_usd(tokens.prompt_tokens, tokens.output_tokens),
+        failed_calls=len(tokens.failures), call_errors=tokens.failures,
+        last_error_code=tokens.failures[-1] if tokens.failures else None, last_call_failed=tokens.last_call_failed,
+        fallback_used=bool(getattr(client, "fallback_activated", False)),
+    )
+    if record["mode"] not in ("C", "D"):
+        return
+    outcome = gemini.label_outcome(record, stop_reason=stop_reason, fallback_used=record["fallback_used"])
+    record["llm_outcome"], record["llm_stop_reason"] = outcome, stop_reason
+    if outcome in (gemini.PROVIDER_ERROR, gemini.FALLBACK) and record["status"] == "success":
+        # Skor kayıtta kalır, ama koşu LLM başarısı sayılmaz ve karşılaştırmaya girmez.
+        record.update(status="failed", error=f"{outcome}: {record['last_error_code'] or stop_reason}")
 
 
 # ---------------------------------------------------------------------------
 # Izgara
 # ---------------------------------------------------------------------------
 
+class GridStopped(RuntimeError):
+    """Bütçe veya sağlayıcı kuralı ızgarayı durdurdu; aynı komutla sürdürülebilir."""
+
+
 class Grid:
     """Koşu kayıtlarını yönetir; sıralama ve devam kurallarını uygular."""
 
     def __init__(self, out_dir: Path, specs: list[dict], seeds: list[int], modes: list[str],
                  client: str, *, pool_specs: list[dict] | None = None, options: dict | None = None,
-                 data_dir: Path = DATA_DIR) -> None:
+                 data_dir: Path = DATA_DIR, budget: gemini.Budget | None = None) -> None:
         self.out_dir, self.specs, self.seeds, self.modes = Path(out_dir), specs, seeds, modes
         self.client, self.options, self.data_dir = client, options or {}, data_dir
         # Havuz, koşulan alt küme ne olursa olsun bütün veri setlerini kapsar.
         self.pool_specs = pool_specs or specs
+        self.budget = budget
 
     def path(self, dataset: str, seed: int, mode: str) -> Path:
         return self.out_dir / "runs" / f"{run_key(dataset, seed, mode)}.json"
@@ -321,6 +345,71 @@ class Grid:
         order = {s["name"]: i for i, s in enumerate(self.pool_specs)}
         rows = [json.loads(p.read_text(encoding="utf-8")) for p in (self.out_dir / "runs").glob("*.json")]
         return sorted(rows, key=lambda r: (order.get(r["dataset"], 999), r["seed"], r["mode"]))
+
+    def pending_provider_retries(self, seed: int, mode: str) -> list[dict]:
+        """Sağlayıcı hatasıyla biten ve henüz yinelenmemiş koşular (en çok bir yineleme)."""
+        tasks = []
+        for spec in self.specs:
+            old = self.load(spec["name"], seed, mode)
+            if not old or old.get("llm_outcome") != gemini.PROVIDER_ERROR or old["previous_failures"]:
+                continue
+            kept = ("error", "started_at_utc", "provider_calls", "failed_calls", "call_errors", "cost_usd",
+                    "prompt_tokens", "output_tokens")
+            tasks.append({
+                **self.options, "spec": spec, "seed": seed, "mode": mode, "client": self.client,
+                "csv_path": str(verify_local(spec, self.data_dir)), "previous_failures": [{k: old.get(k) for k in kept}],
+            })
+        return tasks
+
+    def _archive_failure(self, task: dict) -> None:
+        """Yinelenen koşunun ilk kaydı üzerine yazılmaz."""
+        path = self.path(task["spec"]["name"], task["seed"], task["mode"])
+        if task["previous_failures"] and path.is_file():
+            atomic_write(self.out_dir / "hatali_kosular" / path.name, path.read_text(encoding="utf-8"))
+
+    def _execute_budgeted(self, tasks: list[dict]) -> None:
+        """Koşuları sırayla yürütür; her koşudan önce bütçeyi, sonra sağlayıcı durumunu denetler."""
+        consecutive = 0
+        for task in tasks:
+            if task["mode"] in ("C", "D"):
+                reason = self.budget.blocks_run(self.records(), MAX_LLM_CALLS)
+                if reason:
+                    raise GridStopped(reason)
+            self._archive_failure(task)
+            self.execute([task], workers=1)
+            record = self.load(task["spec"]["name"], task["seed"], task["mode"])
+            if gemini.halts_grid(record):
+                raise GridStopped(f"sağlayıcı istek, kimlik, ödeme veya kota hatası ({record['last_error_code']})")
+            if task["mode"] in ("C", "D"):
+                consecutive = consecutive + 1 if record.get("llm_outcome") == gemini.PROVIDER_ERROR else 0
+                if consecutive >= gemini.MAX_CONSECUTIVE:
+                    raise GridStopped(f"art arda {consecutive} koşu sağlayıcı hatasıyla bitti")
+
+    def run_blocks(self) -> str | None:
+        """
+        Tohum tohum tam blok: A, B, C → hatalı C'leri bir kez yinele → D → hatalı D'leri bir kez yinele.
+
+        Durma nedenini döndürür; bütün bloklar bittiyse None.
+        """
+        try:
+            for seed in self.seeds:
+                block = Grid(self.out_dir, self.specs, [seed], self.modes, self.client, pool_specs=self.pool_specs,
+                             options=self.options, data_dir=self.data_dir, budget=self.budget)
+                todo = block.pending(self.modes)
+                started = any(self.load(s["name"], seed, m) for s in self.specs for m in ("C", "D"))
+                reason = self.budget.blocks_seed(self.records()) if todo and not started and not self.options.get("smoke") else None
+                if reason:
+                    raise GridStopped(reason)
+                block._execute_budgeted(block.pending([m for m in self.modes if m != "D"]))
+                if not any(self.load(s["name"], seed, "D") for s in self.pool_specs):
+                    block._execute_budgeted(block.pending_provider_retries(seed, "C"))
+                if "D" in self.modes:
+                    block._execute_budgeted([block.attach_sources(t) for t in block.pending(["D"])])
+                    block._execute_budgeted([block.attach_sources(t) for t in block.pending_provider_retries(seed, "D")])
+        except GridStopped as stop:
+            print(f"DURDU: {stop}")
+            return str(stop)
+        return None
 
     def execute(self, tasks: list[dict], workers: int, max_total_calls: int | None = None) -> None:
         if not tasks:
@@ -413,6 +502,7 @@ def build_config(client: str, smoke: bool, specs: list[dict]) -> dict:
         "manifest_sha256": sha256_file(MANIFEST_PATH),
         "src_sha256": source_tree_hash(),
         "src_file": verify_code_root(),
+        "gemini": gemini.settings() if client == "gemini" else None,
         "packages": {p: metadata.version(p) for p in PACKAGES},
         "python": platform.python_version(),
         "limits": {
@@ -459,13 +549,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--confirm-cost", action="store_true", help="Yalnızca gemini: ücretli çağrıları onayla.")
     parser.add_argument("--max-total-calls", type=int, help="Yalnızca gemini: toplam sağlayıcı çağrısı üst sınırı.")
-    parser.add_argument("--price-in", type=float, help="1 milyon girdi token'ı için USD.")
-    parser.add_argument("--price-out", type=float, help="1 milyon çıktı token'ı için USD.")
+    parser.add_argument("--prior-calls", type=int, help="Yalnızca gemini: bu klasör dışında yapılmış çağrılar (pilot dahil).")
+    parser.add_argument("--prior-usd", type=float, default=0.0, help="Yalnızca gemini: önceki çağrıların maliyeti.")
+    parser.add_argument("--max-total-usd", type=float, default=gemini.TOTAL_USD, help="Yalnızca gemini: toplam maliyet sınırı.")
     args = parser.parse_args(argv)
     if args.client == "stub" and not args.smoke:
         parser.error("stub istemcisi yalnızca --smoke ile kullanılır (protokol 6. bölüm).")
     if args.client == "gemini" and not (args.confirm_cost and args.max_total_calls):
         parser.error("gemini ücretlidir: --confirm-cost ve --max-total-calls birlikte zorunludur.")
+    if args.client == "gemini":
+        limit = gemini.PILOT_CALLS if args.smoke else gemini.TOTAL_CALLS
+        if args.prior_calls is None or args.prior_calls < 0 or args.prior_usd < 0:
+            parser.error("gemini: --prior-calls zorunludur (önceki çağrı yoksa 0) ve negatif olamaz.")
+        if args.max_total_calls > limit or not 0 < args.max_total_usd <= gemini.TOTAL_USD:
+            parser.error(f"gemini: en çok {limit} çağrı ve {gemini.TOTAL_USD} USD (protokol eki).")
+        if args.workers != 1:
+            parser.error("gemini tek işçiyle koşar: --workers 1")
+        if args.retry_failed:
+            parser.error("gemini: hatalı koşular eke göre kendiliğinden bir kez yinelenir; --retry-failed kullanılmaz.")
+        if not args.smoke and (args.datasets or args.modes != list(MODES)):
+            parser.error("gemini yalnızca tam blok koşar: --datasets ve --modes yalnızca --smoke ile verilebilir.")
     if args.smoke and args.seeds:
         parser.error("--smoke kendi tohumunu kullanır; --seeds verilemez.")
     if args.seeds and set(args.seeds) - set(SEEDS):
@@ -494,16 +597,28 @@ def main(argv: list[str] | None = None) -> int:
         # Deterministik kollar sağlayıcı yapılandırmasını ve yanıt önbelleğini hiç görmez.
         for var in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_CACHE_PATH"):
             os.environ.pop(var, None)
+    else:
+        gemini.fix_environment()
     try:
         create_client(args.client, confirm_cost=args.confirm_cost)
-        config = ensure_config(out_dir, build_config(args.client, args.smoke, pool_specs))
+        config = build_config(args.client, args.smoke, pool_specs)
+        if args.client == "gemini" and not args.smoke:
+            config["gemini"]["addendum_sha256"] = gemini.verify_addendum(config["src_sha256"])
+        config = ensure_config(out_dir, config)
         grid = Grid(
             out_dir, specs, [SMOKE_SEED] if args.smoke else sorted(args.seeds or SEEDS, key=SEEDS.index), args.modes,
             args.client, pool_specs=pool_specs,
-            options={**{k: config[k] for k in ("protocol_sha256", "src_sha256", "git_sha")}, "confirm_cost": args.confirm_cost, "price_in": args.price_in, "price_out": args.price_out},
+            options={**{k: config[k] for k in ("protocol_sha256", "src_sha256", "git_sha")}, "confirm_cost": args.confirm_cost, "smoke": args.smoke},
+            # Pilotun 30 çağrılık kendi sınırı vardır; önceki çağrılar yalnızca ana ızgaranın sınırından düşer.
+            budget=gemini.Budget(args.max_total_calls, 0 if args.smoke else args.prior_calls,
+                                 args.max_total_usd, args.prior_usd)
+            if args.client == "gemini" else None,
         )
         try:
-            grid.run(args.workers, args.retry_failed, args.max_total_calls)
+            if grid.budget:
+                grid.run_blocks()
+            else:
+                grid.run(args.workers, args.retry_failed)
         finally:
             records = grid.records()
             export(out_dir, records)
@@ -517,6 +632,9 @@ def main(argv: list[str] | None = None) -> int:
     for problem in problems:
         print(f"PROTOKOL İHLALİ: {problem}")
     failed = sum(r["status"] != "success" for r in records)
+    if grid.budget:
+        print(f"Gemini: {grid.budget.calls(records)}/{grid.budget.max_calls} çağrı, "
+              f"{grid.budget.usd(records):.4f}/{grid.budget.max_usd} USD (önceki çağrılar dahil)")
     print(f"{len(records)} kayıt, {failed} başarısız, {len(problems)} protokol ihlali → {out_dir}")
     return 1 if problems else 0
 

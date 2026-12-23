@@ -5,7 +5,7 @@ EXP-03 — Sonuç tabloları, grafikler ve H1/H2 değerlendirmesi.
 
 Girdi: koşucunun yazdığı results.csv, attempts.csv ve config.json.
 Çıktı: docs/deneyler/sonuclar.md, sonuclar/<kol>/*.csv ve figurler/<kol>_*.png
-Duman testi çıktısı yalnızca kendi klasörüne yazılır. Karar kuralları
+Gemini kolunda yalnızca tam bloklar (tohumlar) çözümlenir. Duman testi çıktısı yalnızca kendi klasörüne yazılır. Karar kuralları
 protokolden gelir; burada değiştirilmez.
 """
 
@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from experiments.gemini import FALLBACK, PROVIDER_ERROR
 from experiments.protocol import (
     ALPHA, ATYPICAL_CELL, EQUIVALENCE_MARGIN, IMPROVEMENT_TARGET, MAX_ATTEMPTS, MAX_LLM_CALLS, MIN_COMMON_SEEDS,
     MODES, ROOT, SUCCESS_RATE_TARGET, TIME_LIMIT_SECS, ProtocolError, verify_protocol,
@@ -28,6 +29,7 @@ DOCS_DIR = ROOT / "docs" / "deneyler"
 
 SUPPORTED, PARTIAL, NOT_SUPPORTED = "desteklendi", "kısmen desteklendi", "desteklenmedi"
 UNDECIDED = "karar verilmedi (ızgara eksik)"
+TOO_FEW_BLOCKS = f"karar verilmedi (tamamlanan blok {MIN_COMMON_SEEDS}'ten az)"
 SMOKE_ONLY = "karar verilmedi (duman testi)"
 
 BLUE, ORANGE, INK, MUTED, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e4e4e4"
@@ -66,6 +68,30 @@ def check_results(results: pd.DataFrame, config: dict) -> list[tuple]:
     if config["client"] != "gemini" and results["provider_calls"].fillna(0).sum() > 0:
         raise ProtocolError("Deterministik kolda sağlayıcı çağrısı kaydedilmiş.")
     return sorted(planned_runs(config) - set(keys))
+
+
+def complete_blocks(results: pd.DataFrame, config: dict) -> list[int]:
+    """Bütün veri seti × mod hücreleri kayıtlı olan tohumlar (Gemini eki, 4. bölüm)."""
+    plan = config["planned"]
+    size = len(plan["datasets"]) * len(plan["modes"])
+    counts = results.groupby("seed").size()
+    return [seed for seed in plan["seeds"] if counts.get(seed, 0) == size]
+
+
+def llm_summary(results: pd.DataFrame, blocks: list[int], config: dict) -> dict:
+    """Bütün kayıtlar için (yarım bloklar dahil) LLM koşu sonuçları ve çağrılar."""
+    loop = results[results["mode"].isin(["C", "D"])]
+    provider = loop[loop["llm_outcome"] == PROVIDER_ERROR]
+    return {
+        "model": config["gemini"]["model"], "complete_blocks": blocks,
+        "incomplete_blocks": sorted(set(results["seed"]) - set(blocks)),
+        "outcomes": loop["llm_outcome"].value_counts().to_dict(),
+        "provider_errors_by_dataset": provider["dataset"].value_counts().to_dict(),
+        "provider_calls": int(loop["provider_calls"].fillna(0).sum()), "failed_calls": int(loop["failed_calls"].fillna(0).sum()),
+        "retried_runs": int((loop["previous_failures"] > 0).sum()), "fallback_runs": int((loop["llm_outcome"] == FALLBACK).sum()),
+        "prompt_tokens": int(loop["prompt_tokens"].fillna(0).sum()), "output_tokens": int(loop["output_tokens"].fillna(0).sum()),
+        "cost_usd": float(loop["cost_usd"].fillna(0).sum()),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +394,7 @@ def _yes(value: bool) -> str:
 def build_report(analysis: dict, results: pd.DataFrame, config: dict, figures: dict[str, str],
                  commentary: str = "") -> str:
     h1, h2 = analysis["h1"], analysis["h2"]
-    lines = [f"# Deney Sonuçları: `{config['client']}` kolu", ""]
+    lines = [f"# Deney Sonuçları: `{analysis['arm']}` kolu", ""]
     if config["smoke"]:
         lines += ["> **Duman testidir. Yalnızca altyapıyı denetler, bilimsel sonuç değildir.**", ""]
     if config["client"] != "gemini":
@@ -379,6 +405,18 @@ def build_report(analysis: dict, results: pd.DataFrame, config: dict, figures: d
                   "tanesi koşulmadı. Hipotez kararı verilmedi.", ""]
     lines += [f"- **H1:** {h1['decision']}", f"- **H2:** {h2['decision']}", ""]
 
+    if "llm" in analysis:
+        m = analysis["llm"]
+        lines += ["## LLM koşuları", "",
+                  f"- Model: `{m['model']}`. Çözümlenen tam bloklar (tohum): {', '.join(map(str, m['complete_blocks']))}.",
+                  f"- Çözümlemeye alınmayan yarım bloklar: {', '.join(map(str, m['incomplete_blocks'])) or 'yok'}.",
+                  "- C ve D koşularının sonucu: " + ", ".join(f"{k} {v}" for k, v in m["outcomes"].items()) + ".",
+                  "- Sağlayıcı hatasıyla biten koşular LLM başarısı değildir ve karşılaştırmaya girmez: "
+                  + (", ".join(f"{k} {v}" for k, v in m["provider_errors_by_dataset"].items()) or "yok") + ".",
+                  f"- Son kayıtlardaki çağrı: {m['provider_calls']} (başarısız {m['failed_calls']}). Yinelenen koşu: {m['retried_runs']}. "
+                  f"Yedek istemci kullanılan koşu: {m['fallback_runs']}.",
+                  f"- Token: girdi {m['prompt_tokens']}, çıktı {m['output_tokens']}; hesaplanan maliyet {_num(m['cost_usd'])} USD. "
+                  "Yinelenen koşuların ilk girişimleri ve ızgara dışı çağrılar bu satırlara dahil değildir.", ""]
     if commentary:
         lines += [commentary.strip(), ""]
     lines += ["## Öneri formu hedefleri", ""]
@@ -473,15 +511,29 @@ def analyze(result_dir: Path, docs_dir: Path = DOCS_DIR) -> dict:
     result_dir = Path(result_dir)
     results, attempts, config = load_results(result_dir)
     missing = check_results(results, config)
+    llm, undecided = None, UNDECIDED
+    if config["client"] == "gemini" and not config["smoke"]:
+        blocks = complete_blocks(results, config)
+        llm = llm_summary(results, blocks, config)
+        if not blocks:
+            raise ProtocolError("Tamamlanan blok yok; çözümleme yapılmaz.")
+        results, attempts = (frame[frame["seed"].isin(blocks)] for frame in (results, attempts))
+        config = {**config, "planned": {**config["planned"], "seeds": blocks}}
+        missing, undecided = [], TOO_FEW_BLOCKS
+    decided = not missing and (llm is None or len(llm["complete_blocks"]) >= MIN_COMMON_SEEDS)
     current = verify_protocol()
     if config["protocol_sha256"] != current:
         print("UYARI: Sonuçlar protokolün farklı bir sürümüyle üretilmiş; rapor kendi sürümünün özetini içerir.")
 
-    h1, h2 = evaluate_h1(results, not missing), evaluate_h2(results, not missing)
+    h1, h2 = evaluate_h1(results, decided), evaluate_h2(results, decided)
+    if not decided:
+        h1["decision"] = h2["decision"] = undecided
     if config["smoke"]:
         h1["decision"] = h2["decision"] = SMOKE_ONLY
+    # Aynı istemcinin ek sürümleri (ör. rule_based_v2) kendi adıyla raporlanır; öncekinin üzerine yazmaz.
+    arm = result_dir.name if result_dir.name.startswith(config["client"]) else config["client"]
     analysis = {
-        "client": config["client"], "smoke": config["smoke"], "protocol_sha256": config["protocol_sha256"],
+        "arm": arm, "client": config["client"], "smoke": config["smoke"], "protocol_sha256": config["protocol_sha256"],
         "planned_runs": len(planned_runs(config)), "missing_runs": missing,
         "h1": h1, "h2": h2,
         "feedback_decomposition": feedback_decomposition(results),
@@ -491,18 +543,21 @@ def analyze(result_dir: Path, docs_dir: Path = DOCS_DIR) -> dict:
         "targets": evaluate_targets(results, config, h1["comparisons"][0]),
     }
 
+    if llm:
+        analysis["llm"] = llm
+
     # Duman testi çıktısı belge klasörüne karışmaz.
     if config["smoke"]:
         out_dir = figure_dir = result_dir / "analiz"
         relative, report_path = "", out_dir / "rapor.md"
     else:
-        out_dir, figure_dir = Path(docs_dir) / "sonuclar" / config["client"], Path(docs_dir) / "figurler"
+        out_dir, figure_dir = Path(docs_dir) / "sonuclar" / arm, Path(docs_dir) / "figurler"
         # Birincil kolun raporu sonuclar.md; diğer kollar ayrı dosyada kalır.
-        suffix = "" if config["client"] == "rule_based" else f"_{config['client']}"
+        suffix = "" if arm == "rule_based" else f"_{arm}"
         relative, report_path = "figurler/", Path(docs_dir) / f"sonuclar{suffix}.md"
     out_dir.mkdir(parents=True, exist_ok=True)
     figure_dir.mkdir(parents=True, exist_ok=True)
-    names = {"effects": f"{config['client']}_goreli_iyilesme.png", "attempts": f"{config['client']}_deneme_sayisi.png"}
+    names = {"effects": f"{arm}_goreli_iyilesme.png", "attempts": f"{arm}_deneme_sayisi.png"}
     plot_effects([*h1["comparisons"], analysis["h2"]["comparison"]], figure_dir / names["effects"], config["smoke"])
     plot_attempts(analysis["h2"], figure_dir / names["attempts"], config["smoke"])
 
@@ -511,7 +566,7 @@ def analyze(result_dir: Path, docs_dir: Path = DOCS_DIR) -> dict:
     cost_table(results).to_csv(out_dir / "maliyet.csv", index=False)
     (out_dir / "hipotezler.json").write_text(json.dumps(analysis, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
     # Elle yazılan yorum ayrı dosyadadır; rapor yeniden üretildiğinde kaybolmaz.
-    commentary = Path(docs_dir) / f"yorum_{config['client']}.md"
+    commentary = Path(docs_dir) / f"yorum_{arm}.md"
     report = build_report(
         analysis, results, config, {k: relative + v for k, v in names.items()},
         commentary.read_text(encoding="utf-8") if commentary.is_file() and not config["smoke"] else "")

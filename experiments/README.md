@@ -12,7 +12,8 @@ python -m experiments.analyze experiments/results/rule_based
 - **Kaldığı yerden devam:** Aynı komut yalnızca eksik koşuları çalıştırır. `src/`, protokol veya paket sürümü değiştiyse durur; yeni bir `--out` klasörü ister.
 - **Duman testi:** `--client stub --smoke --datasets auto_mpg colic`. Ayrı klasöre yazar, sonuç sayılmaz.
 - **Dondurulmuş kod:** `DENEY_KOD_KOKU=/yol` verilirse `src` o klasörden yüklenir. Koşucu bunu her işçide doğrular.
-- **Gemini kolu ücretlidir:** `--client gemini --confirm-cost --max-total-calls N` birlikte zorunludur. Üst sınır, süren koşuların en kötü durumu (koşu başına 15 çağrı) hesaba katılarak uygulanır.
+- **Gemini kolu ücretlidir:** Kurallar ve komutlar `docs/deneyler/protokol_gemini.md` dosyasındadır. Koşucu eki kilitli değilse başlamaz; 500 çağrı ve 1 USD sınırını önceki çağrılarla (`--prior-calls`, `--prior-usd`) birlikte uygular.
+- **v2:** `results/rule_based_v2` hata düzeltmesi sonrası ızgaradır (`docs/deneyler/protokol_v2_ek.md`). Birincil sonuç v1'dir (`results/rule_based`).
 
 | Dosya | İçerik |
 |---|---|
@@ -22,3 +23,12 @@ python -m experiments.analyze experiments/results/rule_based
 | `results/<kol>/attempts.csv` | Deneme başına bir satır |
 | `results/<kol>/results.json` | Tam kayıt: stratejiler, bellek, hatalar |
 | `results/<kol>/config.json` | Sürümler, git SHA, kaynak kod ve protokol özetleri |
+
+## Sonuçların üretildiği kod sürümü
+
+| Kol | `src/` commit'i |
+|---|---|
+| `rule_based` (v1, birincil) | `e7c6e24` |
+| `rule_based_v2` (hata düzeltmesi) | `68e7443` |
+
+Tanı analizi v1 kodunu ister: `git archive e7c6e24 src docs/database | tar -x -C <klasör>` ve `DENEY_KOD_KOKU=<klasör>`.

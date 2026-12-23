@@ -18,17 +18,24 @@ class ClientUnavailable(RuntimeError):
 
 
 class TokenUsage:
-    """Gemini yanıtlarındaki usage_metadata değerlerini toplar."""
+    """Gemini yanıtlarındaki usage_metadata değerlerini ve başarısız çağrıları toplar."""
 
     def __init__(self) -> None:
         self.prompt_tokens = 0
         self.output_tokens = 0
         self.total_tokens = 0
         self.responses = 0
+        self.failures: list = []          # hata kodları (yoksa hata türü)
+        self.last_call_failed = False
+
+    def add_failure(self, exc: Exception) -> None:
+        self.failures.append(getattr(exc, "code", None) or getattr(exc, "status_code", None) or type(exc).__name__)
+        self.last_call_failed = True
 
     def add(self, response) -> None:
         usage = getattr(response, "usage_metadata", None)
         self.responses += 1
+        self.last_call_failed = False
         if usage is None:
             return
         self.prompt_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
@@ -38,7 +45,7 @@ class TokenUsage:
         self.total_tokens += int(getattr(usage, "total_token_count", 0) or 0)
 
     def to_dict(self) -> dict:
-        return dict(vars(self))
+        return {k: getattr(self, k) for k in ("prompt_tokens", "output_tokens", "total_tokens", "responses")}
 
 
 def track_tokens(client) -> TokenUsage:
@@ -48,7 +55,11 @@ def track_tokens(client) -> TokenUsage:
     original = models.generate_content
 
     def _wrapped(*args, **kwargs):
-        response = original(*args, **kwargs)
+        try:
+            response = original(*args, **kwargs)
+        except Exception as exc:
+            usage.add_failure(exc)
+            raise
         usage.add(response)
         return response
 

@@ -12,7 +12,10 @@ from src.datasets.repository import save_dataset
 from src.memory import create_analysis_run
 from src.persistence.db import init_db
 
+from experiments.gemini import FALLBACK, PROVIDER_ERROR
 from experiments.protocol import ProtocolError
+
+EXCLUDED_OUTCOMES = {PROVIDER_ERROR, FALLBACK}
 
 # Yeni havuzda yeniden atanan sütunlar.
 _REMAPPED = {"id", "dataset_id", "analysis_run_id", "user_id"}
@@ -38,6 +41,8 @@ def select_sources(c_records: list[dict], target_dataset: str, target_hash: str,
             raise ProtocolError("Bellek havuzuna yalnızca aynı tohumdaki Mod C koşuları girebilir.")
         if rec["dataset"] == target_dataset or rec["csv_sha256"] == target_hash:
             continue
+        if rec.get("llm_outcome") in EXCLUDED_OUTCOMES:
+            continue  # sağlayıcı hatasıyla yarım kalan koşu deneyim sayılmaz
         sources.append(rec)
     return sources
 
