@@ -5,31 +5,36 @@
 @section('page-subtitle', 'Çok ajanlı ön işleme analizi başlat')
 
 @section('content')
-<div x-data="newAnalysis(@js($datasets), @js(request('dataset_id')))" x-init="init()" x-cloak class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+@if($error)
+<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800" role="alert">{{ $error }}</div>
+@endif
+
+<div x-data="newAnalysis(@js($datasets), @js($datasetId))" x-cloak class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
     <div class="lg:col-span-2 space-y-5">
 
         {{-- Path selector --}}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <button type="button" @click="path = 'research'"
+            <button type="button" @click="path = 'research'" :aria-pressed="path === 'research'"
                     class="card p-4 text-left transition border-2"
                     :class="path === 'research' ? 'border-violet-500 bg-violet-50/40' : 'border-transparent hover:border-violet-200'">
-                <div class="text-sm font-semibold text-gray-900">A — Doğal dil ile veri seti keşfi</div>
+                <div class="text-sm font-semibold text-gray-900">Doğal dil ile veri seti keşfi</div>
                 <p class="text-xs text-gray-500 mt-1">Research Agent, OpenML ve UCI üzerinde uygun veri setini bulur, doğrular ve kaydeder.</p>
             </button>
-            <button type="button" @click="path = 'dataset'"
+            <button type="button" @click="path = 'dataset'" :aria-pressed="path === 'dataset'"
                     class="card p-4 text-left transition border-2"
                     :class="path === 'dataset' ? 'border-violet-500 bg-violet-50/40' : 'border-transparent hover:border-violet-200'">
-                <div class="text-sm font-semibold text-gray-900">B — Kayıtlı veri seti veya CSV yükleme</div>
+                <div class="text-sm font-semibold text-gray-900">Kayıtlı veri seti veya CSV yükleme</div>
                 <p class="text-xs text-gray-500 mt-1">İnternet araması yapılmaz; mevcut veri seti ile doğrudan analiz.</p>
             </button>
         </div>
 
         {{-- PATH A --}}
-        <div class="card p-6 space-y-5" x-show="path === 'research'">
+        <div class="card p-4 sm:p-6 space-y-5" x-show="path === 'research'">
             <div>
-                <label class="block text-sm font-medium text-gray-800 mb-1">Analiz isteği</label>
-                <textarea x-model="query" rows="3" maxlength="500"
+                <label for="na-1" class="block text-sm font-medium text-gray-800 mb-1">Analiz isteği</label>
+                <textarea id="na-1" x-model="query" rows="3" maxlength="500"
                           class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-violet-200 focus:border-violet-400"
                           placeholder="Örn: Kalp hastalığı riskini tahmin etmek için sınıflandırma veri seti bul ve analiz et"></textarea>
                 <p class="text-[11px] text-gray-400 mt-1">Türkçe veya İngilizce yazabilirsiniz; ajan sorguyu İngilizce arama terimlerine dönüştürür.</p>
@@ -37,8 +42,8 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
-                    <select x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                    <label for="na-2" class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
+                    <select id="na-2" x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                         <option value="">Otomatik (istekten çıkarılır)</option>
                         <option value="classification">Sınıflandırma</option>
                         <option value="regression">Regresyon</option>
@@ -58,14 +63,14 @@
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                     <template x-for="field in constraintFields" :key="field.key">
                         <div>
-                            <label class="block text-[11px] text-gray-500 mb-1" x-text="field.label"></label>
-                            <input type="number" min="1" x-model="constraints[field.key]" class="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
+                            <label :for="'na-' + field.key" class="block text-[11px] text-gray-500 mb-1" x-text="field.label"></label>
+                            <input :id="'na-' + field.key" type="number" min="1" x-model="constraints[field.key]" class="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
                         </div>
                     </template>
                 </div>
             </details>
 
-            <div class="flex items-center gap-4 text-sm">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                 <label class="flex items-center gap-1.5"><input type="radio" value="auto" x-model="selectionMode" class="text-violet-600"> Tam otonom seçim</label>
                 <label class="flex items-center gap-1.5"><input type="radio" value="manual" x-model="selectionMode" class="text-violet-600"> Ara ve adayı ben seçeyim</label>
             </div>
@@ -79,7 +84,7 @@
                     <template x-if="searchResult">
                         <div class="border border-gray-100 rounded-lg">
                             <div class="px-4 py-2 bg-gray-50 text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
-                                <span x-text="'Durum: ' + searchResult.status"></span>
+                                <span x-text="'Durum: ' + adi.label('research', searchResult.status)"></span>
                                 <span x-text="'İngilizce terimler: ' + ((searchResult.intent?.keywords || []).join(', ') || '—')"></span>
                                 <span x-text="'LLM çağrısı: ' + searchResult.llm_calls_used"></span>
                                 <template x-if="searchResult.llm_intent_degraded"><span class="text-amber-700">LLM kullanılamadı — deterministik niyet</span></template>
@@ -93,7 +98,9 @@
                                         <input type="radio" name="candidate" class="mt-1 text-violet-600" :value="c.source + ':' + c.source_id" x-model="chosenCandidate">
                                         <div class="min-w-0 flex-1">
                                             <div class="text-sm font-medium text-gray-900" x-text="c.name"></div>
-                                            <div class="text-[11px] text-gray-500" x-text="c.source + ':' + c.source_id + ' · ' + (c.row_count ?? '?') + ' satır × ' + (c.feature_count ?? '?') + ' özellik · hedef: ' + (c.default_target || '—')"></div>
+                                            <div class="text-[11px] text-gray-500" x-text="c.source + ':' + c.source_id + ' · ' + adi.candidateSize(c) + ' · hedef: ' + (c.default_target || 'bilinmiyor')"></div>
+                                            <div class="text-[11px] text-gray-500" x-text="adi.license(c)"></div>
+                                            <a x-show="adi.sourceUrl(c)" :href="adi.sourceUrl(c)" target="_blank" rel="noopener noreferrer" class="text-[11px] text-violet-600 hover:underline">Kaynak sayfası ↗</a>
                                             <div class="text-[11px] text-violet-700" x-show="assessment(c)" x-text="assessment(c)"></div>
                                         </div>
                                     </li>
@@ -114,16 +121,16 @@
         </div>
 
         {{-- PATH B --}}
-        <div class="card p-6 space-y-5" x-show="path === 'dataset'">
-            <div class="flex items-center gap-4 text-sm">
-                <label class="flex items-center gap-1.5"><input type="radio" value="registered" x-model="datasetSource" class="text-violet-600"> Kayıtlı veri seti</label>
-                <label class="flex items-center gap-1.5"><input type="radio" value="upload" x-model="datasetSource" class="text-violet-600"> CSV yükle</label>
+        <div class="card p-4 sm:p-6 space-y-5" x-show="path === 'dataset'">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                <label class="flex items-center gap-1.5"><input type="radio" value="registered" x-model="datasetSource" @change="error = null" class="text-violet-600"> Kayıtlı veri seti</label>
+                <label class="flex items-center gap-1.5"><input type="radio" value="upload" x-model="datasetSource" @change="error = null; datasetId = ''; preview = null; target = ''" class="text-violet-600"> CSV yükle</label>
             </div>
 
             <template x-if="datasetSource === 'registered'">
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">Veri seti</label>
-                    <select x-model="datasetId" @change="loadPreview()" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                    <label for="na-4" class="block text-xs font-medium text-gray-700 mb-1">Veri seti</label>
+                    <select id="na-4" x-model="datasetId" @change="loadPreview()" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                         <option value="">Seçiniz…</option>
                         <template x-for="d in datasets" :key="d.id">
                             <option :value="d.id" :disabled="!d.file_available"
@@ -135,18 +142,20 @@
 
             <template x-if="datasetSource === 'upload'">
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">CSV dosyası (en fazla 50 MB)</label>
-                    <input type="file" accept=".csv,text/csv" x-ref="file" @change="uploadFile()" class="block w-full text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-violet-50 file:text-violet-700">
+                    <label for="na-5" class="block text-xs font-medium text-gray-700 mb-1">CSV dosyası (en fazla 50 MB)</label>
+                    <input id="na-5" type="file" accept=".csv,text/csv" x-ref="file" @change="uploadFile()" class="block w-full text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-violet-50 file:text-violet-700">
                     <p class="text-[11px] text-gray-400 mt-1" x-show="busy && busyLabel === 'upload'">Yükleniyor ve doğrulanıyor…</p>
                 </div>
             </template>
+
+            <p class="text-sm text-gray-500" role="status" x-show="previewLoading">Veri seti okunuyor…</p>
 
             <template x-if="preview">
                 <div class="space-y-4">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-xs font-medium text-gray-700 mb-1">Hedef değişken</label>
-                            <select x-model="target" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                            <label for="na-6" class="block text-xs font-medium text-gray-700 mb-1">Hedef değişken</label>
+                            <select id="na-6" x-model="target" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                                 <option value="">Seçiniz…</option>
                                 <template x-for="c in preview.columns" :key="c.name">
                                     <option :value="c.name" x-text="c.name + ' (' + c.dtype + ', ' + c.unique_count + ' benzersiz)' + (c.name === preview.default_target ? ' — önerilen' : '')"></option>
@@ -154,8 +163,8 @@
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
-                            <select x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                            <label for="na-7" class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
+                            <select id="na-7" x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                                 <option value="">Otomatik tespit</option>
                                 <option value="classification">Sınıflandırma</option>
                                 <option value="regression">Regresyon</option>
@@ -184,7 +193,7 @@
         </div>
 
         {{-- Shared run settings --}}
-        <div class="card p-6 space-y-4">
+        <div class="card p-4 sm:p-6 space-y-4">
             <h2 class="text-sm font-semibold text-gray-900">Deney ayarları</h2>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <template x-for="m in modes" :key="m.value">
@@ -200,24 +209,24 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">Maksimum deneme (C/D)</label>
-                    <input type="number" min="1" max="5" x-model.number="maxAttempts" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                    <label for="na-8" class="block text-xs font-medium text-gray-700 mb-1">Maksimum deneme (C/D)</label>
+                    <input id="na-8" type="number" min="1" max="5" x-model.number="maxAttempts" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">Rastgele tohum</label>
-                    <input type="number" min="0" x-model.number="seed" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                    <label for="na-9" class="block text-xs font-medium text-gray-700 mb-1">Rastgele tohum</label>
+                    <input id="na-9" type="number" min="0" x-model.number="seed" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">LLM modu</label>
-                    <select x-model="llmMode" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-                        <option value="auto">Gemini (yapılandırılmış sağlayıcı)</option>
+                    <label for="na-10" class="block text-xs font-medium text-gray-700 mb-1">LLM modu</label>
+                    <select id="na-10" x-model="llmMode" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                        <option value="auto">LLM (yapılandırılmış sağlayıcı)</option>
                         <option value="deterministic">Deterministik (LLM yok — açıkça etiketlenir)</option>
                     </select>
                 </div>
             </div>
 
             <template x-if="error">
-                <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" x-text="error"></div>
+                <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert" x-text="error"></div>
             </template>
 
             <div class="flex items-center justify-end gap-3 pt-2">
@@ -272,6 +281,7 @@ function newAnalysis(datasets, preselected) {
         datasetSource: 'registered',
         datasetId: preselected ? String(preselected) : '',
         preview: null,
+        previewLoading: false,
         target: '',
         mode: 'D',
         maxAttempts: 5,
@@ -283,12 +293,17 @@ function newAnalysis(datasets, preselected) {
         modes: [
             { value: 'A', title: 'Mod A — Sabit temel', desc: 'Sabit ön işleme (medyan/en sık, standart ölçekleme, one-hot). LLM ve bellek yok, 1 deneme.' },
             { value: 'B', title: 'Mod B — Kural tabanlı', desc: 'Eğitim profilinden deterministik kural seçimi. LLM ve bellek yok, 1 deneme.' },
-            { value: 'C', title: 'Mod C — LLM + geri bildirim', desc: 'LLM strateji önerir, CV geri bildirimiyle öz-düzeltme. Belleği okumaz; deneyim kaydeder.' },
-            { value: 'D', title: 'Mod D — LLM + bellek', desc: 'Benzer geçmiş deneyimleri geri çağırır, LLM ile birleştirir. Belleği okur ve yazar.' },
+            { value: 'C', title: 'Mod C — Geri bildirim döngüsü', desc: 'Seçilen strateji kaynağı (LLM veya kural tabanlı) önerir, CV geri bildirimiyle düzeltir. Belleği okumaz; deneyim kaydeder.' },
+            { value: 'D', title: 'Mod D — Geri bildirim + bellek', desc: 'Benzer geçmiş deneyimleri geri çağırır, geri bildirim döngüsüyle birleştirir. Belleği okur ve yazar.' },
             { value: 'ALL', title: 'A/B/C/D karşılaştırma', desc: 'Aynı veri seti ve tohum ile dört modu sırayla çalıştırır (C ve D LLM bütçesi kullanır).' },
         ],
 
         init() {
+            const known = this.datasets.find(d => String(d.id) === this.datasetId);
+            if (this.datasetId && known && !known.file_available) {
+                this.error = 'Bu veri setinin dosyası artık mevcut değil; başka bir veri seti seçin.';
+                this.datasetId = '';
+            }
             if (this.datasetId) { this.loadPreview(); }
         },
 
@@ -306,7 +321,9 @@ function newAnalysis(datasets, preselected) {
             this.target = '';
             this.error = null;
             if (!this.datasetId) { return; }
-            const res = await adi.request(@js(url('/api/datasets')) + '/' + this.datasetId + '/preview');
+            this.previewLoading = true;
+            const res = await adi.request(@js(url('/api/datasets')) + '/' + encodeURIComponent(this.datasetId) + '/preview');
+            this.previewLoading = false;
             if (!res.ok) {
                 this.error = res.data?.error || 'Önizleme alınamadı.';
                 return;
@@ -317,7 +334,16 @@ function newAnalysis(datasets, preselected) {
 
         async uploadFile() {
             const file = this.$refs.file?.files?.[0];
+            this.datasetId = ''; this.preview = null; this.target = ''; this.error = null;
             if (!file) { return; }
+            if (!/\.csv$/i.test(file.name)) {
+                this.error = 'Yalnızca CSV dosyaları desteklenir.';
+                return;
+            }
+            if (file.size === 0) {
+                this.error = 'Dosya boş.';
+                return;
+            }
             if (file.size > 50 * 1024 * 1024) {
                 this.error = 'Dosya 50 MB sınırını aşıyor.';
                 return;
@@ -331,7 +357,7 @@ function newAnalysis(datasets, preselected) {
                 this.error = res.data?.error || 'Yükleme başarısız.';
                 return;
             }
-            this.datasets.unshift(res.data);
+            this.datasets = [res.data, ...this.datasets.filter(d => d.id !== res.data.id)]; // same content keeps its id
             this.datasetId = String(res.data.id);
             await this.loadPreview();
         },
@@ -364,7 +390,7 @@ function newAnalysis(datasets, preselected) {
                 if (this.query.trim().length < 5 || !this.sources.length) { return false; }
                 return this.selectionMode === 'auto' || !!this.chosenCandidate;
             }
-            return !!this.datasetId && !!this.target;
+            return !!this.datasetId && !!this.preview && !!this.target;
         },
 
         submitHint() {
@@ -402,6 +428,7 @@ function newAnalysis(datasets, preselected) {
                     this.busy = false;
                     this.path = 'dataset';
                     this.datasetSource = 'registered';
+                    this.datasets = this.datasets.filter(d => d.id !== reg.data.dataset_id);
                     this.datasets.unshift({ id: reg.data.dataset_id, name: reg.data.dataset_name, row_count: reg.data.row_count, column_count: reg.data.column_count, source: reg.data.source, file_available: true });
                     this.datasetId = String(reg.data.dataset_id);
                     await this.loadPreview();

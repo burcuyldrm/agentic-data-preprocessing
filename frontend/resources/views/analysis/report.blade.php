@@ -15,10 +15,12 @@
 <a href="{{ route('analysis.history') }}" class="btn-secondary">Geçmiş</a>
 @endsection
 
+@use('App\Support\Labels')
+
 @section('content')
 
 @if($error)
-<div class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{{ $error }}</div>
+<div class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700" role="alert">{{ $error }}</div>
 @endif
 
 @if(!empty($run))
@@ -41,13 +43,20 @@
     $cmLabels = is_array($cm) && isset($cm['labels']) ? $cm['labels'] : [];
     $prep = $profile['preparation'] ?? [];
     $nSplits = $bestAttempt['cv_scores_detail']['n_splits'] ?? $protocol['requested_cv_splits'] ?? 'K';
-    $fmt = fn ($v, $d = 4) => $v === null ? '—' : number_format((float) $v, $d);
-    $modeLabels = ['A' => 'Mod A — Sabit temel', 'B' => 'Mod B — Kural tabanlı', 'C' => 'Mod C — LLM + geri bildirim', 'D' => 'Mod D — LLM + bellek'];
+    $fmt = fn ($v, $d = 4) => Labels::number($v, $d);
 @endphp
 
-@if(($run['status'] ?? '') !== 'completed')
-<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800">
-    Bu analiz <strong>{{ $run['status'] }}</strong> durumunda. {{ $run['error_message'] ?? '' }}
+@if(($run['status'] ?? '') === 'failed')
+<div class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 break-words" role="alert">
+    <strong>Bu analiz başarısız oldu.</strong> {{ $run['error_message'] ?? '' }} Nihai sonuç üretilmedi; aşağıda yalnızca kaydedilen bilgiler gösterilir.
+</div>
+@elseif(($run['status'] ?? '') !== 'completed')
+<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800" role="status">
+    Analizin durumu: <strong>{{ Labels::get(Labels::JOB_STATUS, $run['status'] ?? null) }}</strong>. {{ $run['error_message'] ?? '' }} Sonuçlar analiz tamamlanınca görünür.
+</div>
+@elseif(!$report)
+<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800" role="status">
+    Analiz tamamlanmış ancak nihai rapor kaydı bulunamadı; eksik değerler “—” ile gösterilir.
 </div>
 @endif
 
@@ -59,10 +68,10 @@
         </div>
         <div><span class="text-gray-500">Hedef:</span> <span class="font-medium">{{ $run['target_column'] ?? '—' }}</span></div>
         <div><span class="text-gray-500">Görev:</span> <span class="font-medium">{{ $isClf ? 'Sınıflandırma' : ($task === 'regression' ? 'Regresyon' : '—') }}</span></div>
-        <div><span class="text-gray-500">Mod:</span> <span class="font-medium">{{ $modeLabels[$run['experiment_mode']] ?? $run['experiment_mode'] }}</span></div>
-        <div><span class="text-gray-500">Model:</span> <span class="font-medium">{{ $isClf ? 'LogisticRegression' : 'Ridge' }}</span></div>
+        <div><span class="text-gray-500">Mod:</span> <span class="font-medium">{{ Labels::get(Labels::MODE, $run['experiment_mode']) }}</span></div>
+        <div><span class="text-gray-500">Model:</span> <span class="font-medium">{{ $isClf ? 'LogisticRegression' : ($task === 'regression' ? 'Ridge' : '—') }}</span></div>
         <div><span class="text-gray-500">Tohum:</span> <span class="font-medium">{{ $run['random_seed'] ?? '—' }}</span></div>
-        <div><span class="text-gray-500">LLM:</span> <span class="font-medium">{{ ($run['llm_mode'] ?? '') === 'deterministic' ? 'Deterministik (LLM yok)' : (in_array($run['experiment_mode'], ['A', 'B']) ? 'Kullanılmaz' : 'Gemini') }}</span></div>
+        <div><span class="text-gray-500">LLM:</span> <span class="font-medium">{{ ($run['llm_mode'] ?? '') === 'deterministic' ? 'Deterministik (LLM yok)' : (in_array($run['experiment_mode'], ['A', 'B']) ? 'Kullanılmaz' : 'Yapılandırılmış sağlayıcı') }}</span></div>
     </div>
     @if(!empty($run['user_request']))
     <p class="text-xs text-gray-500 mt-3">İstek: “{{ $run['user_request'] }}”</p>
@@ -74,16 +83,16 @@
     <div class="card p-5 border-t-4 border-t-violet-500">
         <div class="text-xs font-semibold uppercase tracking-wider text-violet-700">Çapraz doğrulama (strateji seçimi)</div>
         <p class="text-[11px] text-gray-500 mt-1">Yalnızca eğitim bölümünde {{ $nSplits }}-katlı CV. Strateji seçimi ve öz-düzeltme bu skorlarla yapılır.</p>
-        <div class="grid grid-cols-2 gap-4 mt-4">
+        <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-4 mt-4">
             <div>
-                <div class="text-3xl font-bold text-gray-900">{{ $fmt($report['cv_primary_score'] ?? $run['cv_primary_score'] ?? null) }}</div>
+                <div class="text-2xl font-bold break-words text-gray-900">{{ $fmt($report['cv_primary_score'] ?? $run['cv_primary_score'] ?? null) }}</div>
                 <div class="text-xs text-gray-500">{{ $primaryName }} {{ $isClf ? '(yüksek iyi)' : '(düşük iyi)' }}</div>
                 @if(isset($bestAttempt['cv_scores_detail']['std']))
                 <div class="text-[11px] text-gray-400">± {{ $fmt($bestAttempt['cv_scores_detail']['std'], 3) }} (katlar arası std)</div>
                 @endif
             </div>
             <div>
-                <div class="text-3xl font-bold text-gray-700">{{ $fmt($run['cv_secondary_score'] ?? null) }}</div>
+                <div class="text-2xl font-bold break-words text-gray-700">{{ $fmt($run['cv_secondary_score'] ?? $bestAttempt['cv_secondary_score'] ?? null) }}</div>
                 <div class="text-xs text-gray-500">{{ $secondaryName }}</div>
             </div>
         </div>
@@ -91,13 +100,13 @@
     <div class="card p-5 border-t-4 border-t-emerald-500">
         <div class="text-xs font-semibold uppercase tracking-wider text-emerald-700">Held-out test (%20, yalnızca nihai değerlendirme)</div>
         <p class="text-[11px] text-gray-500 mt-1">Seçilen en iyi strateji bir kez test bölümünde değerlendirildi. Test sonuçları seçimde veya bellekte kullanılmaz.</p>
-        <div class="grid grid-cols-2 gap-4 mt-4">
+        <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-4 mt-4">
             <div>
-                <div class="text-3xl font-bold text-gray-900">{{ $fmt($report['final_test_primary_score'] ?? null) }}</div>
+                <div class="text-2xl font-bold break-words text-gray-900">{{ $fmt($report['final_test_primary_score'] ?? null) }}</div>
                 <div class="text-xs text-gray-500">{{ $primaryName }}</div>
             </div>
             <div>
-                <div class="text-3xl font-bold text-gray-700">{{ $fmt($report['final_test_secondary_score'] ?? null) }}</div>
+                <div class="text-2xl font-bold break-words text-gray-700">{{ $fmt($report['final_test_secondary_score'] ?? null) }}</div>
                 <div class="text-xs text-gray-500">{{ $secondaryName }}</div>
             </div>
         </div>
@@ -133,9 +142,9 @@
     <div class="card p-5">
         <h2 class="text-sm font-semibold text-gray-900 mb-3">Çalıştırma</h2>
         <dl class="text-xs space-y-1.5">
-            <div class="flex justify-between"><dt class="text-gray-500">Deneme</dt><dd>{{ $run['attempt_count'] ?? 0 }} / {{ $run['max_attempts'] ?? '—' }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">Sonlanma</dt><dd class="text-right">{{ $run['termination_label'] ?? $run['termination_reason'] ?? '—' }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">LLM sağlayıcı çağrısı</dt><dd>{{ $report['total_provider_calls'] ?? 0 }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Deneme</dt><dd>{{ $run['attempt_count'] ?? 0 }} / {{ in_array($run['experiment_mode'], ['A', 'B']) ? 1 : ($run['max_attempts'] ?? '—') }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Sonlanma</dt><dd class="text-right">{{ $run['termination_label'] ?? Labels::get(Labels::TERMINATION, $run['termination_reason'] ?? null) }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">LLM sağlayıcı çağrısı</dt><dd>{{ $report['total_provider_calls'] ?? '—' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Toplam süre</dt><dd>{{ isset($report['total_duration_seconds']) ? number_format($report['total_duration_seconds'], 1).' sn' : '—' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Başlangıç</dt><dd>{{ $run['started_at'] ?? '—' }}</dd></div>
             @if($protocol)
@@ -156,13 +165,13 @@
         @elseif(!$memory)
             <p class="text-xs text-gray-500">Geri çağırma kaydı yok.</p>
         @elseif(!$memory['hit'])
-            <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-semibold">MISS</span>
+            <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-semibold">BULUNAMADI</span>
             <p class="text-xs text-gray-600 mt-2">Eşik ({{ $memory['threshold'] }}) üstünde uyumlu deneyim bulunamadı. Değerlendirilen çalıştırma: {{ $memory['considered_runs'] ?? 0 }}.</p>
             @if(!empty($memory['nearest_below_threshold']))
             <p class="text-[11px] text-gray-500 mt-1">En yakın: {{ $memory['nearest_below_threshold']['source_dataset_name'] ?? '?' }} (benzerlik {{ $fmt($memory['nearest_below_threshold']['similarity'] ?? null, 3) }})</p>
             @endif
         @else
-            <span class="px-2 py-0.5 rounded bg-green-100 text-green-700 text-[10px] font-semibold">HIT</span>
+            <span class="px-2 py-0.5 rounded bg-green-100 text-green-700 text-[10px] font-semibold">BULUNDU</span>
             <ul class="text-[11px] mt-2 space-y-1.5">
                 @foreach($memory['experiences'] ?? [] as $e)
                 <li class="bg-green-50/60 rounded p-1.5">
@@ -172,7 +181,7 @@
                 @endforeach
             </ul>
             @if(!empty($memory['usage']))
-            <p class="text-[11px] text-gray-600 mt-2">Kullanım: {{ json_encode($memory['usage'], JSON_UNESCAPED_UNICODE) }}</p>
+            <details class="text-[11px] text-gray-600 mt-2"><summary class="cursor-pointer">Kullanım kaydı</summary><pre class="mt-1 text-[10px] bg-gray-50 rounded p-2 overflow-x-auto max-h-48">{{ json_encode($memory['usage'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) }}</pre></details>
             @endif
         @endif
     </div>
@@ -183,7 +192,11 @@
      x-data="reportCharts(@js($attemptsList), @js($isClf))" x-init="draw()">
     <div class="card p-5">
         <h2 class="text-sm font-semibold text-gray-900 mb-3">Denemelere göre CV {{ $primaryName }}</h2>
-        <div class="h-56"><canvas x-ref="attempts"></canvas></div>
+        @if(collect($attemptsList)->contains(fn ($a) => isset($a['cv_primary_score'])))
+        <div class="h-56"><canvas x-ref="attempts" role="img" aria-label="Denemelere göre çapraz doğrulama skoru; değerler deneme geçmişi tablosundadır"></canvas></div>
+        @else
+        <p class="text-xs text-gray-500">Skor üreten deneme yok.</p>
+        @endif
     </div>
     <div class="card p-5">
         <h2 class="text-sm font-semibold text-gray-900 mb-3">{{ $isClf ? 'Karışıklık matrisi (held-out test)' : 'Hata özeti (held-out test)' }}</h2>
@@ -196,7 +209,7 @@
                 <tr>
                     <th class="px-3 py-1 text-gray-500 font-medium text-right">Gerçek: {{ $cmLabels[$i] ?? $i }}</th>
                     @foreach($row as $j => $v)
-                    <td class="px-4 py-2 text-center font-semibold {{ $i === $j ? 'text-white' : 'text-gray-800' }}"
+                    <td class="px-4 py-2 text-center font-semibold {{ $i === $j && $v / $cmMax > 0.5 ? 'text-white' : 'text-gray-800' }}"
                         style="background-color: rgba({{ $i === $j ? '124,58,237' : '239,68,68' }}, {{ 0.12 + 0.75 * ($v / $cmMax) }})">{{ $v }}</td>
                     @endforeach
                 </tr>
@@ -222,29 +235,31 @@
         <table class="w-full text-xs">
             <thead class="bg-gray-50 text-gray-500">
                 <tr>
-                    <th class="px-3 py-2 text-left">#</th><th class="px-3 py-2 text-left">Durum</th><th class="px-3 py-2 text-left">Kaynak</th>
+                    <th class="px-3 py-2 text-left">#</th><th class="px-3 py-2 text-left">Durum</th><th class="px-3 py-2 text-left">Karar kaynağı</th>
                     <th class="px-3 py-2 text-left">Strateji</th><th class="px-3 py-2 text-right">CV {{ $primaryName }}</th>
-                    <th class="px-3 py-2 text-right">± std</th><th class="px-3 py-2 text-right">CV {{ $secondaryName }}</th><th class="px-3 py-2 text-left">Gerekçe / geri bildirim</th>
+                    <th class="px-3 py-2 text-right">± std</th><th class="px-3 py-2 text-right">CV {{ $secondaryName }}</th><th class="px-3 py-2 text-right">Süre</th><th class="px-3 py-2 text-left">Gerekçe / geri bildirim</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-50">
                 @forelse($attemptsList as $a)
-                <tr class="{{ ($a['strategy_id'] ?? null) === ($report['best_strategy_id'] ?? -1) ? 'bg-violet-50/50' : '' }}">
+                @php $isBest = isset($a['cv_primary_score']) && ($a['strategy_id'] ?? null) === ($report['best_strategy_id'] ?? -1); @endphp
+                <tr class="{{ $isBest ? 'bg-violet-50/50' : (in_array($a['status'], ['invalid', 'rejected']) ? 'bg-gray-50 text-gray-500' : '') }}">
                     <td class="px-3 py-2">{{ $a['attempt_number'] }}</td>
-                    <td class="px-3 py-2">{{ $a['status'] }}</td>
-                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px]">{{ $a['decision_source'] ?? '—' }}</span></td>
+                    <td class="px-3 py-2 whitespace-nowrap">{{ Labels::get(Labels::ATTEMPT_STATUS, $a['status']) }}@if($isBest)<span class="ml-1 text-[10px] text-violet-700 font-semibold">seçilen</span>@endif</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px] whitespace-nowrap">{{ Labels::get(Labels::DECISION_SOURCE, $a['decision_source'] ?? null) }}</span></td>
                     <td class="px-3 py-2 font-mono text-[10px]">{{ implode(' · ', array_filter([$a['imputation_numeric'] ?? null, $a['imputation_categorical'] ?? null, $a['scaling_method'] ?? null, $a['encoding_method'] ?? null, $a['outlier_handling'] ?? null, $a['feature_selection'] ?? null])) }}</td>
                     <td class="px-3 py-2 text-right font-semibold">{{ $fmt($a['cv_primary_score'] ?? null) }}</td>
                     <td class="px-3 py-2 text-right">{{ $fmt($a['cv_scores_detail']['std'] ?? $a['cv_primary_std'] ?? null, 3) }}</td>
                     <td class="px-3 py-2 text-right">{{ $fmt($a['cv_secondary_score'] ?? null) }}</td>
-                    <td class="px-3 py-2 text-[11px] text-gray-600 max-w-md">
+                    <td class="px-3 py-2 text-right whitespace-nowrap">{{ !empty($a['duration_seconds']) ? $fmt($a['duration_seconds'], 2).' sn' : '—' }}</td>
+                    <td class="px-3 py-2 text-[11px] text-gray-600 min-w-56 max-w-md">
                         {{ $a['rationale'] ?? '' }}
                         @if(!empty($a['feedback']['recommendation']))<div class="text-gray-400 mt-0.5">→ {{ $a['feedback']['recommendation'] }}</div>@endif
                         @if(!empty($a['error_message']))<div class="text-red-600">{{ $a['error_message'] }}</div>@endif
                     </td>
                 </tr>
                 @empty
-                <tr><td colspan="8" class="px-3 py-6 text-center text-gray-400">Deneme kaydı yok.</td></tr>
+                <tr><td colspan="9" class="px-3 py-6 text-center text-gray-400">Deneme kaydı yok.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -256,7 +271,7 @@
     <div class="card p-5">
         <h2 class="text-sm font-semibold text-gray-900 mb-3">Veri profili (eğitim bölümü)</h2>
         @if($profile)
-        <dl class="text-xs grid grid-cols-2 gap-x-6 gap-y-1.5">
+        <dl class="text-xs grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
             <div class="flex justify-between"><dt class="text-gray-500">Satır</dt><dd>{{ $profile['rows'] ?? '—' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Özellik</dt><dd>{{ $profile['feature_count'] ?? '—' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Sayısal / kategorik</dt><dd>{{ count($profile['feature_types']['numeric'] ?? []) }} / {{ count($profile['feature_types']['categorical'] ?? []) }}</dd></div>
@@ -285,6 +300,10 @@
             <div class="flex justify-between gap-3"><dt class="text-gray-500">Orijinal sorgu</dt><dd class="text-right">{{ $research['original_query'] ?? '—' }}</dd></div>
             <div class="flex justify-between gap-3"><dt class="text-gray-500">İngilizce terimler</dt><dd class="text-right">{{ implode(', ', $research['intent']['keywords'] ?? []) }}</dd></div>
             <div class="flex justify-between gap-3"><dt class="text-gray-500">Bulunan / reddedilen</dt><dd>{{ $research['total_candidates_found'] ?? 0 }} / {{ count($research['rejected_candidates'] ?? []) }}</dd></div>
+            @php
+                $selected = collect($research['top_candidates'] ?? [])->first(fn ($c) => ($c['source'] ?? null) === ($research['source'] ?? null) && (string) ($c['source_id'] ?? '') === (string) ($research['source_dataset_id'] ?? ''));
+            @endphp
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Lisans</dt><dd class="text-right">{{ $research['license'] ?? $selected['license'] ?? 'Lisans bilgisi yok' }}</dd></div>
             <div class="flex justify-between gap-3"><dt class="text-gray-500">Araştırma LLM çağrısı</dt><dd>{{ $research['llm_calls_used'] ?? 0 }}</dd></div>
         </dl>
         @if(!empty($research['selection_rationale']))<p class="text-[11px] text-gray-600 mt-3">{{ $research['selection_rationale'] }}</p>@endif
@@ -299,7 +318,7 @@
     <summary class="text-sm font-semibold text-gray-900 cursor-pointer">Ajan olay günlüğü ({{ count($run['events']) }})</summary>
     <ul class="mt-3 text-[11px] space-y-1 max-h-96 overflow-y-auto">
         @foreach($run['events'] as $ev)
-        <li><span class="text-gray-400 font-mono">{{ $ev['timestamp'] }}</span> <span class="font-semibold">{{ $ev['agent'] }}</span> <span class="text-gray-400">{{ $ev['event_type'] }}</span> — {{ $ev['message'] }}</li>
+        <li class="break-words"><span class="text-gray-500 font-mono">{{ $ev['timestamp'] }}</span> <span class="font-semibold">{{ $ev['agent'] }}</span> <span class="text-gray-400">{{ $ev['event_type'] }}</span> — {{ $ev['message'] }}</li>
         @endforeach
     </ul>
 </details>
@@ -322,7 +341,7 @@ function reportCharts(attempts, isClf) {
                     datasets: [{
                         label: isClf ? 'CV Macro F1' : 'CV RMSE',
                         data: ok.map(a => a.cv_primary_score),
-                        borderColor: '#7c3aed', backgroundColor: 'rgba(124,58,237,0.15)', fill: true, tension: 0.2,
+                        borderColor: '#7c3aed', backgroundColor: 'rgba(124,58,237,0.15)', fill: true,
                     }],
                 },
                 options: { maintainAspectRatio: false, plugins: { legend: { display: false } } },

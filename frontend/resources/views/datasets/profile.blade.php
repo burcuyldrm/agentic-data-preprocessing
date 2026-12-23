@@ -18,27 +18,27 @@
 @endif
 
 @if(!empty($dataset))
-<div x-data="profilePage(@js($id), @js($dataset['default_target'] ?? null))" x-init="init()" x-cloak class="space-y-6">
+<div x-data="profilePage(@js($id), @js($dataset['default_target'] ?? null))" x-cloak class="space-y-6">
 
     <div class="card p-4 flex flex-wrap items-end gap-3">
         <div>
-            <label class="block text-[11px] text-gray-500 mb-1">Hedef değişken</label>
-            <select x-model="target" @change="loadProfile()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm min-w-48">
+            <label for="profile-target" class="block text-[11px] text-gray-500 mb-1">Hedef değişken</label>
+            <select id="profile-target" x-model="target" @change="loadProfile()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm w-full min-w-48">
                 <option value="">Seçiniz…</option>
                 <template x-for="c in (preview?.columns || [])" :key="c.name"><option :value="c.name" x-text="c.name"></option></template>
             </select>
         </div>
         <div>
-            <label class="block text-[11px] text-gray-500 mb-1">Görev türü</label>
-            <select x-model="taskType" @change="loadProfile()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+            <label for="profile-task" class="block text-[11px] text-gray-500 mb-1">Görev türü</label>
+            <select id="profile-task" x-model="taskType" @change="loadProfile()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
                 <option value="">Otomatik</option><option value="classification">Sınıflandırma</option><option value="regression">Regresyon</option>
             </select>
         </div>
-        <p class="text-[11px] text-gray-500 flex-1">Bu ekrandaki profil tüm veri üzerinde, yalnızca görüntüleme amacıyla hesaplanır. Analiz sırasında model kararları yalnızca eğitim bölümünden çıkarılan profile dayanır.</p>
+        <p class="text-[11px] text-gray-500 flex-1 basis-64">Bu ekrandaki profil tüm veri üzerinde, yalnızca görüntüleme amacıyla hesaplanır. Analiz sırasında model kararları yalnızca eğitim bölümünden çıkarılan profile dayanır.</p>
     </div>
 
-    <template x-if="loading"><div class="card p-8 text-center text-sm text-gray-500">Profil hesaplanıyor…</div></template>
-    <template x-if="error"><div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" x-text="error"></div></template>
+    <template x-if="loading"><div class="card p-8 text-center text-sm text-gray-500" role="status">Profil hesaplanıyor…</div></template>
+    <template x-if="error"><div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert" x-text="error"></div></template>
 
     <template x-if="profile">
         <div class="space-y-6">
@@ -55,11 +55,11 @@
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div class="card p-5">
                     <h2 class="text-sm font-semibold text-gray-900 mb-3" x-text="'Hedef: ' + profile.target.name + ' (' + (profile.task_type === 'classification' ? 'sınıf dağılımı' : 'histogram') + ')'"></h2>
-                    <div class="h-56"><canvas x-ref="target"></canvas></div>
+                    <div class="h-56"><canvas x-ref="target" role="img" aria-label="Hedef değişkenin dağılımı"></canvas></div>
                 </div>
                 <div class="card p-5">
                     <h2 class="text-sm font-semibold text-gray-900 mb-3">Sütunlara göre eksik değer oranı</h2>
-                    <div class="h-56"><canvas x-ref="missing"></canvas></div>
+                    <div class="h-56"><canvas x-ref="missing" role="img" aria-label="Sütunlara göre eksik değer oranı"></canvas></div>
                 </div>
             </div>
 
@@ -90,7 +90,7 @@
                 <h2 class="text-sm font-semibold text-gray-900 mb-3">Sayısal dağılımlar</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <template x-for="col in Object.keys(profile.distributions || {})" :key="col">
-                        <div><div class="text-[11px] text-gray-600 mb-1" x-text="col"></div><div class="h-28"><canvas :data-col="col" x-ref="dist"></canvas></div></div>
+                        <div><div class="text-[11px] text-gray-600 mb-1" x-text="col"></div><div class="h-28"><canvas :data-col="col" role="img" :aria-label="col + ' dağılımı'"></canvas></div></div>
                     </template>
                 </div>
             </div>
@@ -107,7 +107,7 @@
                             <template x-for="[name, c] in Object.entries(profile.column_details)" :key="name">
                                 <tr>
                                     <td class="px-3 py-1.5 font-medium" x-text="name"></td>
-                                    <td class="px-3 py-1.5" x-text="c.kind"></td>
+                                    <td class="px-3 py-1.5" x-text="{ numeric: 'sayısal', categorical: 'kategorik', boolean: 'ikili' }[c.kind] || c.kind"></td>
                                     <td class="px-3 py-1.5 text-right" x-text="(c.missing_ratio * 100).toFixed(1) + '%'"></td>
                                     <td class="px-3 py-1.5 text-right" x-text="c.unique_count"></td>
                                     <td class="px-3 py-1.5 text-right font-mono" x-text="adi.fmt(c.mean, 3)"></td>
@@ -162,7 +162,7 @@ function profilePage(id, defaultTarget) {
             this.profile = res.data;
             this.$nextTick(() => this.draw());
         },
-        histLabels(h) { return h.counts.map((_, i) => Number(h.edges[i]).toPrecision(3)); },
+        histLabels(h) { return h.counts.map((_, i) => new Intl.NumberFormat('tr-TR', { notation: 'compact', maximumSignificantDigits: 3 }).format(h.edges[i])); },
         draw() {
             const p = this.profile;
             const t = p.target;
