@@ -1,13 +1,41 @@
 # Performans ve Yük Testi (NFR-03)
 
-> **Durum: nihai ölçüm yapılmadı.** Aşağıdaki değerler yalnızca betiklerin çalıştığını gösteren kısa denemelerdir ve kabul kriterlerinin kanıtı değildir.
+> **Durum: iki hedef de karşılandı** (24 Aralık 2026, kod `1df9b36`).
 
 ## Hedefler
 
 | Hedef | Ölçüm aracı | Nihai sonuç |
 |---|---|---|
-| 50.000 satırda tam döngü en fazla 10 dakika | `tests/load/full_cycle.py` | Bekliyor |
-| 20 eşzamanlı kullanıcıda çökme veya hatalı yanıt olmaması | `tests/load/locustfile.py` | Bekliyor |
+| 50.000 satırda tam döngü en fazla 10 dakika | `tests/load/full_cycle.py` | **Karşılandı:** 18,5 sn (Docker) |
+| 20 eşzamanlı kullanıcıda çökme veya hatalı yanıt olmaması | `tests/load/locustfile.py` | **Karşılandı:** 5.611 istek, 0 hata |
+
+## Nihai sonuçlar
+
+**Ortam:** Apple M3, 8 çekirdek, 16 GB bellek. Docker sanal makinesi 8 çekirdek ve 7,75 GiB. Python 3.12. LLM çağrısı yok (`LLM_PROVIDER=stub`). Ölçüm sırasında deney veya derleme çalışmıyordu; makine sahibinin diğer uygulamaları ve kapsayıcıları açıktı.
+
+### 50.000 satırda tam döngü
+
+| Ortam | Süre | Deneme | Deneme başına en uzun | Tepe bellek |
+|---|---|---|---|---|
+| macOS | 11,8 sn | 3 (`early_stopping`) | 3,4 sn | 389 MB |
+| Docker | 18,5 sn | 3 (`early_stopping`) | 5,8 sn | 359 MB |
+
+Beş denemenin tamamı kullanılsa bile bu hızda süre yaklaşık yarım dakikadır (tahmin). Gerçek LLM ile süreye sağlayıcı gecikmesi eklenir: Gemini deney kolunda en uzun koşu 66,0 sn sürdü (en büyük set 48.842 satır).
+
+### 20 eşzamanlı kullanıcı, 5 dakika (Docker)
+
+| Ölçüt | Sonuç |
+|---|---|
+| İstek | 5.611 (18,8 istek/sn) |
+| Hata oranı | %0 (429 da görülmedi) |
+| Yanıt süresi | ortalama 148 ms, ortanca 100 ms, p95 370 ms, en uzun 2.010 ms |
+| En yavaş uçlar | kayıt ve giriş, ortalama yaklaşık 1,4 sn (20 bcrypt işlemi aynı anda) |
+| Analiz işleri | 153 başladı, 134 tamamlandı, 0 başarısız; 19'u süre dolduğunda sürüyordu |
+| İş süresi (kuyruk dahil) | ortanca 38,5 sn, en uzun 47,9 sn |
+| Backend kaynakları | CPU ortalama %704, en yüksek %853 (8 çekirdek = %800); bellek en çok 230 MiB |
+| Kararlılık | Yeniden başlama 0, bellek yetersizliği yok, günlükte hata yok |
+
+İşler 1.000 satırlık CSV ile Mod C'de çalıştı. Darboğaz CPU'dur: aynı anda en fazla 2 iş çalışır, diğerleri kuyrukta bekler. Kaynak örnekleri testin ilk bölümünden alınan 60 ölçümdür. Test makinesi ile sunucu aynıdır; 20'den fazla kullanıcı ve büyük dosyalarla eşzamanlı yük ölçülmedi.
 
 ## Çalıştırma
 
