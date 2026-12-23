@@ -1,0 +1,34 @@
+# Beyaz liste: yalnızca imajlara gereken dosyalar derleme bağlamına girer.
+# .env, veritabanları, yüklenen veriler ve .git böylece hiçbir katmana giremez.
+*
+!requirements.txt
+!src
+!docs
+docs/*
+!docs/database
+docs/database/*
+!docs/database/schema.sql
+!docker
+!frontend
+
+# Beyaz listedeki dizinlerin içinden dışlananlar
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+**/auth.json
+frontend/vendor
+frontend/node_modules
+frontend/tests
+frontend/public/build
+frontend/public/hot
+frontend/public/storage
+frontend/bootstrap/cache/*.php
+frontend/storage
+frontend/.claude
+frontend/.junie
