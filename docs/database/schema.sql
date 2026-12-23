@@ -323,6 +323,88 @@ CREATE INDEX IF NOT EXISTS idx_async_jobs_run    ON async_jobs (run_id);
 
 
 -- =============================================================
+-- TABLO: workflow_events
+-- Amaç: Birleşik çok ajanlı iş akışının kalıcı olay günlüğü.
+--       Sayfa yenilendiğinde veya backend yeniden başlatıldığında
+--       Agent Workspace gerçek olay geçmişini buradan yükler.
+-- =============================================================
+CREATE TABLE IF NOT EXISTS workflow_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id      TEXT    NOT NULL REFERENCES async_jobs (job_id),
+    seq         INTEGER NOT NULL,
+    agent       TEXT    NOT NULL,
+    event_type  TEXT    NOT NULL,
+    message     TEXT,
+    payload     TEXT,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (job_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_events_job ON workflow_events (job_id, seq);
+
+
+-- =============================================================
+-- TABLO: memory_experiences
+-- Amaç: Deneyim belleğinin deneme düzeyindeki yapılandırılmış
+--       kayıtları. Benzerlik tabanlı geri çağırma bu tablo
+--       üzerinden yapılır (profil parmak izi + strateji + CV).
+--       Test kümesi sonuçları BURADA SAKLANMAZ (sızıntı önleme).
+-- =============================================================
+CREATE TABLE IF NOT EXISTS memory_experiences (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset_id          INTEGER NOT NULL REFERENCES datasets (id),
+    dataset_hash        TEXT    NOT NULL,
+    analysis_run_id     INTEGER NOT NULL REFERENCES analysis_runs (id),
+    user_id             INTEGER REFERENCES users (id),
+    experiment_mode     TEXT    NOT NULL,
+    task_type           TEXT    NOT NULL
+                                CHECK (task_type IN ('classification', 'regression')),
+    profile_fingerprint TEXT    NOT NULL,   -- JSON: normalize profil tanımlayıcıları
+    characteristics     TEXT,               -- JSON: okunabilir veri özellikleri
+    strategy_json       TEXT    NOT NULL,
+    strategy_signature  TEXT    NOT NULL,
+    decision_source     TEXT,
+    primary_metric      TEXT    NOT NULL,
+    cv_primary_score    REAL,
+    cv_secondary_score  REAL,
+    baseline_cv_score   REAL,
+    attempt_number      INTEGER NOT NULL,
+    status              TEXT    NOT NULL CHECK (status IN ('success', 'failed', 'invalid', 'rejected')),
+    is_best_in_run      INTEGER NOT NULL DEFAULT 0,
+    failure_reason      TEXT,
+    protocol_version    TEXT    NOT NULL,
+    n_cv_splits         INTEGER,
+    random_seed         INTEGER NOT NULL,
+    llm_calls           INTEGER NOT NULL DEFAULT 0,
+    duration_seconds    REAL,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_memexp_task    ON memory_experiences (task_type, protocol_version);
+CREATE INDEX IF NOT EXISTS idx_memexp_dataset ON memory_experiences (dataset_id);
+CREATE INDEX IF NOT EXISTS idx_memexp_run     ON memory_experiences (analysis_run_id);
+
+
+-- =============================================================
+-- TABLO: memory_retrievals
+-- Amaç: Her Mod D analizinde yapılan bellek sorgusunun kaydı
+--       (hit/miss, benzerlik skorları, geri çağrılan deneyimler).
+-- =============================================================
+CREATE TABLE IF NOT EXISTS memory_retrievals (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_run_id   INTEGER NOT NULL REFERENCES analysis_runs (id),
+    job_id            TEXT,
+    hit               INTEGER NOT NULL DEFAULT 0,
+    threshold         REAL    NOT NULL,
+    considered_count  INTEGER NOT NULL DEFAULT 0,
+    result_json       TEXT    NOT NULL,
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_memret_run ON memory_retrievals (analysis_run_id);
+
+
+-- =============================================================
 -- VIEW: v_strategy_performance
 -- =============================================================
 CREATE VIEW IF NOT EXISTS v_strategy_performance AS

@@ -26,6 +26,19 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         ("analysis_runs",    "max_llm_calls",        "INTEGER NOT NULL DEFAULT 15"),
         ("analysis_reports", "total_provider_calls", "INTEGER NOT NULL DEFAULT 0"),
         ("analysis_reports", "termination_reason",   "TEXT"),
+        # Workflow / ajan entegrasyonu (demo hazırlığı) — mevcut veriler korunur.
+        ("evaluation_attempts", "decision_source",   "TEXT"),
+        ("evaluation_attempts", "rationale",         "TEXT"),
+        ("evaluation_attempts", "feedback_json",     "TEXT"),
+        ("evaluation_attempts", "metrics_json",      "TEXT"),
+        ("analysis_runs",    "job_id",               "TEXT"),
+        ("analysis_runs",    "target_column",        "TEXT"),
+        ("analysis_runs",    "task_type",            "TEXT"),
+        ("analysis_runs",    "extended_profile",     "TEXT"),
+        ("analysis_runs",    "llm_mode",             "TEXT"),
+        ("analysis_runs",    "protocol_json",        "TEXT"),
+        ("analysis_runs",    "termination_reason",   "TEXT"),
+        ("datasets",         "default_target",       "TEXT"),
     ]
     for table, column, definition in column_migrations:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -55,6 +68,24 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_status ON async_jobs (status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_run    ON async_jobs (run_id)")
 
+    # Birleşik iş akışı alanları (async_jobs genişletmesi).
+    job_columns = [
+        ("job_type",       "TEXT NOT NULL DEFAULT 'analysis'"),
+        ("current_agent",  "TEXT"),
+        ("experiment_mode", "TEXT"),
+        ("dataset_id",     "INTEGER"),
+        ("request_json",   "TEXT"),
+        ("research_json",  "TEXT"),
+        ("result_json",    "TEXT"),
+        ("llm_calls_used", "INTEGER NOT NULL DEFAULT 0"),
+        ("attempt_count",  "INTEGER NOT NULL DEFAULT 0"),
+        ("updated_at",     "TEXT"),
+    ]
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(async_jobs)")}
+    for column, definition in job_columns:
+        if column not in existing:
+            conn.execute(f"ALTER TABLE async_jobs ADD COLUMN {column} {definition}")
+
     conn.commit()
 
 
@@ -65,8 +96,10 @@ def init_db(db_path: str) -> sqlite3.Connection:
     İdempotent: CREATE TABLE IF NOT EXISTS kullanıldığından
     mevcut veritabanına tekrar çağrılmak güvenlidir.
     """
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
+    # Arka plan iş akışı ve API istekleri aynı DB'ye eşzamanlı erişir.
+    conn.execute("PRAGMA busy_timeout = 30000")
 
     # foreign_keys: bağlantı başına ayarlanmalıdır.
     conn.execute("PRAGMA foreign_keys = ON")
