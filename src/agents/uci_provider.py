@@ -1,15 +1,23 @@
 """
 UCI ML Repository veri seti keşfi ve indirme sağlayıcısı.
 
-ucimlrepo resmi Python paketi kullanılır (ucimlrepo>=0.0.3).
+Keşif: UCI API'sine doğrudan HTTP GET istekleri gönderilir.
+  list_available_datasets() kullanılmaz — bu fonksiyon veri döndürmez, yalnızca yazdırır.
+  API endpoint: https://archive.ics.uci.edu/api/datasets/list?filter=python&search=<kw>
+
+İndirme: ucimlrepo.fetch_ucirepo(id=N) kullanılır (fetch_dataset değil).
 Ağ hatası veya rate-limit durumunda boş liste / RuntimeError döner.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
+import ssl
+import urllib.parse
+import urllib.request
 from typing import Optional
 
 import pandas as pd
@@ -18,12 +26,8 @@ from src.agents.schemas import DatasetCandidate, ResearchIntent
 
 logger = logging.getLogger(__name__)
 
-_TASK_TYPE_MAP = {
-    "Classification":        "classification",
-    "Regression":            "regression",
-    "Clustering":            None,
-    "Other":                 None,
-}
+_UCI_API_LIST_URL = "https://archive.ics.uci.edu/api/datasets/list"
+_REQUEST_TIMEOUT  = 15
 
 
 def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCandidate]:
@@ -31,74 +35,83 @@ def search_uci(intent: ResearchIntent, max_results: int = 20) -> list[DatasetCan
     UCI ML Repo'da intent'e göre veri seti arar.
 
     Arama stratejisi:
-    1. ucimlrepo.list_available_datasets() ile tüm veri setlerini al.
-    2. Görev türüne göre filtrele (classification/regression).
-    3. Anahtar kelimelerle isme göre eşleşen adayları döndür.
+    1. topic_keywords (veya keywords) içindeki ilk 3 kelime ile ayrı ayrı API araması yap.
+    2. Sonuçları kaynak ID'sine göre tekilleştir.
+    3. description alanından görev türünü çıkar, task_type ile filtrele.
+    4. En fazla max_results aday döndür.
+
+    Not: list_available_datasets() fonksiyonu veri döndürmediğinden kullanılmaz.
     """
     try:
-        from ucimlrepo import list_available_datasets
+        import certifi
+        ssl_ctx = ssl.create_default_context(cafile=certifi.where())
     except ImportError:
-        logger.warning("ucimlrepo paketi yüklü değil; UCI arama atlanıyor.")
+        ssl_ctx = ssl.create_default_context()
+
+    topic_kws = intent.topic_keywords or intent.keywords
+    seen_ids: set[str] = set()
+    raw_items: list[dict] = []
+
+    for kw in topic_kws[:3]:
+        url = _UCI_API_LIST_URL + "?" + urllib.parse.urlencode(
+            {"filter": "python", "search": kw.lower()}
+        )
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, context=ssl_ctx, timeout=_REQUEST_TIMEOUT) as resp:
+                resp_json = json.load(resp)
+        except Exception as exc:
+            logger.warning("UCI API isteği başarısız (kw=%r): %s", kw, exc)
+            continue
+
+        if resp_json.get("status") != 200:
+            logger.warning("UCI API hata yanıtı: %s", resp_json.get("message", ""))
+            continue
+
+        for item in resp_json.get("data", []):
+            sid = str(item.get("id", "")).strip()
+            if not sid or sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            raw_items.append(item)
+
+    if not raw_items:
+        logger.info("UCI: hiçbir aday bulunamadı (anahtar kelimeler: %s)", topic_kws)
         return []
-
-    try:
-        logger.info("UCI veri seti listesi alınıyor...")
-        df = list_available_datasets(filter=_to_uci_task_filter(intent.task_type))
-    except Exception as exc:
-        logger.warning("UCI liste alınamadı: %s", exc)
-        return []
-
-    if df is None or (hasattr(df, "empty") and df.empty):
-        return []
-
-    keywords_lower = [k.lower() for k in intent.keywords]
-
-    def _matches(row) -> bool:
-        name = str(row.get("name", "")).lower()
-        return any(kw in name for kw in keywords_lower)
-
-    try:
-        mask     = df.apply(_matches, axis=1)
-        filtered = df[mask]
-    except Exception as exc:
-        logger.warning("UCI filtresi başarısız: %s", exc)
-        return []
-
-    # Boyut kısıtları
-    for col, attr, lo, hi in [
-        ("num_instances",  None, intent.row_count_min,     intent.row_count_max),
-        ("num_features",   None, intent.feature_count_min, intent.feature_count_max),
-    ]:
-        if col in filtered.columns:
-            if lo:
-                filtered = filtered[filtered[col].fillna(0) >= lo]
-            if hi:
-                filtered = filtered[filtered[col].fillna(float("inf")) <= hi]
 
     candidates: list[DatasetCandidate] = []
-    for _, row in filtered.head(max_results).iterrows():
-        row_count     = int(row["num_instances"]) if "num_instances" in row.index and pd.notna(row.get("num_instances")) else None
-        feature_count = int(row["num_features"])  if "num_features"  in row.index and pd.notna(row.get("num_features"))  else None
+    for item in raw_items:
+        desc = str(item.get("description", "") or "")
+        desc_lower = desc.lower()
+
+        reported_task: Optional[str] = None
+        if "classification" in desc_lower:
+            reported_task = "classification"
+        elif "regression" in desc_lower:
+            reported_task = "regression"
+
         candidates.append(DatasetCandidate(
-            name=str(row.get("name", f"uci_{row.get('id', '?')}")),
+            name=str(item.get("name", f"uci_{item.get('id', '?')}")),
             source="uci",
-            source_id=str(int(row["id"])),
-            row_count=row_count,
-            feature_count=feature_count,
-            reported_task_type=intent.task_type,
+            source_id=str(int(item["id"])),
+            description=desc or None,
+            reported_task_type=reported_task,
         ))
 
-    logger.info("UCI: %d aday bulundu (anahtar kelimeler: %s)", len(candidates), intent.keywords)
-    return candidates
+    # Görev türüne göre filtrele — eşleşen yoksa tüm adayları döndür.
+    task_matched = [c for c in candidates if c.reported_task_type == intent.task_type]
+    if len(task_matched) >= 3:
+        candidates = task_matched
 
-
-def _to_uci_task_filter(task_type: str) -> str:
-    return "classification" if task_type == "classification" else "regression"
+    logger.info("UCI: %d aday bulundu (anahtar kelimeler: %s)", len(candidates[:max_results]), topic_kws)
+    return candidates[:max_results]
 
 
 def download_uci_dataset(candidate: DatasetCandidate, storage_dir: str) -> tuple[str, str, Optional[str]]:
     """
     UCI ML Repo veri setini CSV olarak indirir.
+
+    fetch_ucirepo(id=N) kullanılır — fetch_dataset ucimlrepo'da mevcut değildir.
 
     Returns:
         (file_path, sha256_hex, suggested_target_column)
@@ -107,13 +120,13 @@ def download_uci_dataset(candidate: DatasetCandidate, storage_dir: str) -> tuple
         RuntimeError: İndirme başarısız olursa.
     """
     try:
-        from ucimlrepo import fetch_dataset
+        from ucimlrepo import fetch_ucirepo
     except ImportError as exc:
         raise RuntimeError("ucimlrepo paketi gerekli: pip install ucimlrepo") from exc
 
     try:
         logger.info("UCI dataset_id=%s indiriliyor...", candidate.source_id)
-        dataset = fetch_dataset(id=int(candidate.source_id))
+        dataset = fetch_ucirepo(id=int(candidate.source_id))
     except Exception as exc:
         raise RuntimeError(f"UCI indirme hatası (id={candidate.source_id}): {exc}") from exc
 

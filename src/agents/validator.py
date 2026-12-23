@@ -111,6 +111,12 @@ def register_dataset(
         "file_size_bytes":   file_size,
         "download_status":   "ready",
     })
+    if suggested_target:
+        conn.execute(
+            "UPDATE datasets SET default_target = COALESCE(default_target, ?) WHERE id = ?",
+            (suggested_target, dataset_id),
+        )
+        conn.commit()
     logger.info(
         "Veri seti kaydedildi: id=%d, satır=%d, sütun=%d",
         dataset_id, len(df), len(df.columns),

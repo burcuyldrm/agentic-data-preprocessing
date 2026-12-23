@@ -66,11 +66,14 @@ def search_openml(intent: ResearchIntent, max_results: int = _MAX_SEARCH_RESULTS
         if old in datasets_df.columns and new not in datasets_df.columns:
             datasets_df = datasets_df.rename(columns={old: new})
 
-    keywords_lower = [k.lower() for k in intent.keywords]
+    # Konu anahtar kelimeleri (ML terimleri içermeyen), yoksa genel keywords kullan.
+    topic_kws  = intent.topic_keywords or intent.keywords
+    synonyms   = intent.synonyms or []
+    all_search_terms = [k.lower() for k in (topic_kws + synonyms)]
 
     def _matches(row) -> bool:
         name = str(row.get("name", "")).lower()
-        return any(kw in name for kw in keywords_lower)
+        return any(kw in name for kw in all_search_terms)
 
     mask = datasets_df.apply(_matches, axis=1)
     filtered = datasets_df[mask]
@@ -99,14 +102,22 @@ def search_openml(intent: ResearchIntent, max_results: int = _MAX_SEARCH_RESULTS
 
     candidates: list[DatasetCandidate] = []
     for _, row in filtered.head(max_results).iterrows():
-        row_count    = int(row["row_count"])    if "row_count"    in row.index and pd.notna(row.get("row_count"))    else None
+        row_count     = int(row["row_count"])     if "row_count"     in row.index and pd.notna(row.get("row_count"))     else None
         feature_count = int(row["feature_count"]) if "feature_count" in row.index and pd.notna(row.get("feature_count")) else None
+
+        # NumberOfClasses > 1 → sınıflandırma; = 0 → regresyon olarak yorumla.
+        num_classes   = int(row["num_classes"])   if "num_classes"   in row.index and pd.notna(row.get("num_classes"))   else None
+        reported_task: Optional[str] = None
+        if num_classes is not None:
+            reported_task = "classification" if num_classes > 1 else "regression"
+
         candidates.append(DatasetCandidate(
             name=str(row["name"]),
             source="openml",
             source_id=str(int(row["did"])),
             row_count=row_count,
             feature_count=feature_count,
+            reported_task_type=reported_task,
         ))
 
     logger.info("OpenML: %d aday bulundu (anahtar kelimeler: %s)", len(candidates), intent.keywords)
