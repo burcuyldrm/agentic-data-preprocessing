@@ -30,7 +30,7 @@ class DevAutoLoginService
      * Sets session keys: api_token, user_email, api_token_expires_at,
      * dev_auto_login (flag for middleware to detect dev sessions).
      *
-     * @return bool  True when session was successfully established.
+     * @return bool True when session was successfully established.
      */
     public function attempt(): bool
     {
@@ -38,7 +38,7 @@ class DevAutoLoginService
             return false;
         }
 
-        $email    = config('services.dev_auto_login.email');
+        $email = config('services.dev_auto_login.email');
         $password = config('services.dev_auto_login.password');
 
         // Register — ignore 409 (account already exists on subsequent runs)
@@ -53,8 +53,8 @@ class DevAutoLoginService
 
         // Login and store token + expiry in session
         try {
-            $data    = $this->api->login($email, $password);
-            $token   = $data['access_token'] ?? null;
+            $data = $this->api->login($email, $password);
+            $token = $data['access_token'] ?? null;
 
             if (! $token) {
                 return false;
@@ -86,7 +86,7 @@ class DevAutoLoginService
 
         if (count($parts) === 3) {
             $payload = base64_decode(strtr($parts[1], '-_', '+/'));
-            $data    = json_decode($payload, true);
+            $data = json_decode($payload, true);
 
             if (isset($data['exp']) && is_int($data['exp'])) {
                 return $data['exp'];

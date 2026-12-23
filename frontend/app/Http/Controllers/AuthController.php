@@ -34,7 +34,7 @@ class AuthController extends Controller
     public function login(Request $request): RedirectResponse
     {
         $request->validate([
-            'email'    => ['required', 'email'],
+            'email' => ['required', 'email'],
             'password' => ['required', 'min:8'],
         ]);
 
@@ -44,10 +44,10 @@ class AuthController extends Controller
 
             return redirect()->route('dashboard');
         } catch (\Throwable $e) {
-            $status  = isset($e->response) ? $e->response->status() : 0;
+            $status = isset($e->response) ? $e->response->status() : 0;
             $message = match ($status) {
-                401     => 'E-posta veya parola hatalı.',
-                422     => 'Geçersiz giriş bilgileri.',
+                401 => 'E-posta veya parola hatalı.',
+                422 => 'Geçersiz giriş bilgileri.',
                 default => 'Giriş yapılamadı. Backend çalışıyor mu? (http://localhost:8000)',
             };
 
@@ -67,7 +67,7 @@ class AuthController extends Controller
     public function register(Request $request): RedirectResponse
     {
         $request->validate([
-            'email'    => ['required', 'email'],
+            'email' => ['required', 'email'],
             'password' => ['required', 'min:8', 'confirmed'],
         ]);
 
@@ -79,10 +79,10 @@ class AuthController extends Controller
 
             return redirect()->route('dashboard')->with('success', 'Hesabınız oluşturuldu. Hoş geldiniz!');
         } catch (\Throwable $e) {
-            $status  = isset($e->response) ? $e->response->status() : 0;
+            $status = isset($e->response) ? $e->response->status() : 0;
             $message = match ($status) {
-                409     => 'Bu e-posta adresi zaten kayıtlı.',
-                422     => 'Parola en az 8 karakter olmalıdır.',
+                409 => 'Bu e-posta adresi zaten kayıtlı.',
+                422 => 'Parola en az 8 karakter olmalıdır.',
                 default => 'Kayıt başarısız. Lütfen tekrar deneyin.',
             };
 
@@ -103,8 +103,8 @@ class AuthController extends Controller
     private function storeSession(string $token, string $email): void
     {
         session([
-            'api_token'            => $token,
-            'user_email'           => $email,
+            'api_token' => $token,
+            'user_email' => $email,
             'api_token_expires_at' => DevAutoLoginService::extractExpiry($token),
         ]);
     }
