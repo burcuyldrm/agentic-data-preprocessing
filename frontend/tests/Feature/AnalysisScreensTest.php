@@ -251,8 +251,82 @@ class AnalysisScreensTest extends TestCase
 
         $this->get('/analysis/5/report')->assertOk()
             ->assertSee('OpenML:53')->assertSee('href="https://www.openml.org/d/53"', false)
-            ->assertSee('kaynak sayfasına bakın')->assertDontSee('araştırma yapılmadı');
+            ->assertSee('Bilinmiyor / doğrulanmadı')->assertDontSee('araştırma yapılmadı');
         $this->get('/analysis/5/report')->assertOk()->assertSee('Kullanıcının yüklediği CSV dosyası.');
+    }
+
+    public function test_report_shows_license_recorded_by_backend(): void
+    {
+        $known = ['dataset_source' => 'uci', 'source_dataset_id' => '45', 'license' => 'CC BY 4.0', 'license_status' => 'known', 'license_source' => 'https://archive.ics.uci.edu/dataset/45'];
+        $unknown = ['license' => null, 'license_status' => 'unknown', 'license_source' => null];
+        $candidate = ['source' => 'uci', 'source_id' => '45', 'license' => 'CC0'];
+        Http::fake(['backend.test/analysis/runs/5' => Http::sequence()
+            ->push($this->runDetail($known + ['research' => null]))
+            ->push($this->runDetail($known + ['research' => ['source' => 'uci', 'source_dataset_id' => '45', 'top_candidates' => [$candidate]]]))
+            // Run stored before licences were recorded: the researched candidate still carries it.
+            ->push($this->runDetail(array_merge($known, $unknown) + ['research' => ['source' => 'uci', 'source_dataset_id' => '45', 'top_candidates' => [$candidate]]]))
+            ->push($this->runDetail(['dataset_source' => 'upload', 'source_dataset_id' => null, 'research' => null] + $unknown))]);
+
+        foreach ([1, 2] as $_) {
+            $this->get('/analysis/5/report')->assertOk()
+                ->assertSee('CC BY 4.0')->assertSee('kaynağın beyanı')->assertSee('UCI:45')
+                ->assertDontSee('CC0')->assertDontSee('Bilinmiyor / doğrulanmadı');
+        }
+        $this->get('/analysis/5/report')->assertOk()->assertSee('CC0')->assertDontSee('Bilinmiyor / doğrulanmadı');
+        $this->get('/analysis/5/report')->assertOk()
+            ->assertSee('Bilinmiyor / doğrulanmadı')->assertDontSee('kaynağın beyanı');
+    }
+
+    public function test_license_text_and_link_are_escaped(): void
+    {
+        $evil = ['license' => '<img src=x onerror=alert(1)>', 'license_status' => 'known', 'license_source' => 'javascript:alert(1)'];
+        $dataset = ['id' => 3, 'name' => 'x', 'source' => 'openml', 'source_dataset_id' => '53'] + $evil;
+        Http::fake([
+            'backend.test/analysis/runs/5' => Http::response($this->runDetail(['dataset_source' => 'openml', 'source_dataset_id' => '53'] + $evil)),
+            'backend.test/datasets/3' => Http::response($dataset),
+            'backend.test/datasets?*' => Http::response([$dataset]),
+        ]);
+
+        foreach (['/analysis/5/report', '/datasets', '/datasets/3/profile'] as $page) {
+            $html = $this->get($page)->assertOk()->assertSee('<img src=x onerror=alert(1)>')->getContent();
+            $this->assertStringNotContainsString('<img src=x', $html);
+            $this->assertStringNotContainsString('javascript:alert', $html);
+        }
+    }
+
+    public function test_dataset_screens_show_license_or_unknown(): void
+    {
+        $known = ['id' => 3, 'name' => 'x', 'source' => 'openml', 'source_dataset_id' => '53', 'license' => 'Public', 'license_source' => 'https://www.openml.org/api/v1/json/data/53'];
+        $upload = ['id' => 4, 'name' => 'y.csv', 'source' => 'upload', 'license' => null, 'license_status' => 'unknown'];
+        Http::fake([
+            'backend.test/datasets/3' => Http::response($known),
+            'backend.test/datasets/4' => Http::response($upload),
+            'backend.test/datasets?*' => Http::response([$known, $upload]),
+        ]);
+
+        $this->get('/datasets')->assertOk()->assertSeeInOrder(['Public', 'Bilinmiyor / doğrulanmadı']);
+        $this->get('/datasets/3/profile')->assertOk()->assertSee('Public')->assertDontSee('Bilinmiyor / doğrulanmadı');
+        $this->get('/datasets/4/profile')->assertOk()->assertSee('Bilinmiyor / doğrulanmadı');
+    }
+
+    public function test_missing_backend_profile_and_file_path_do_not_break_screens(): void
+    {
+        Http::fake([
+            // The summary profile is 404 until the user has analysed the dataset; the page must not depend on it.
+            'backend.test/datasets/3/profile' => Http::response(['detail' => 'Profil bulunamadı'], 404),
+            'backend.test/datasets/3/profile/full*' => Http::response(['detail' => 'Hedef sütun belirtilmeli (target).'], 422),
+            'backend.test/datasets/9/profile/full*' => Http::response(['detail' => 'Veri seti bulunamadı: id=9'], 404),
+            'backend.test/datasets/3' => Http::response(['id' => 3, 'name' => 'x', 'source' => 'openml']),
+            'backend.test/research/register' => Http::response(['status' => 'success', 'dataset_id' => 3, 'dataset_name' => 'x', 'row_count' => 10]),
+            'backend.test/analysis/runs/5' => Http::response($this->runDetail(['extended_profile' => null, 'research' => ['status' => 'success', 'dataset_name' => 'x']])),
+        ]);
+
+        $this->get('/datasets/3/profile')->assertOk()->assertSee('Hedef değişken');
+        $this->getJson('/api/datasets/3/profile')->assertStatus(422)->assertJson(['error' => 'Hedef sütun belirtilmeli (target).']);
+        $this->getJson('/api/datasets/9/profile')->assertNotFound()->assertJsonStructure(['error']);
+        $this->postJson('/api/research/register', ['source' => 'openml', 'source_id' => '53'])->assertOk()->assertJsonPath('dataset_id', 3);
+        $this->get('/analysis/5/report')->assertOk()->assertSee('Profil kaydı yok.');
+        Http::assertNotSent(fn (ClientRequest $r) => str_ends_with($r->url(), '/datasets/3/profile'));
     }
 
     public function test_report_and_history_times_are_rendered_in_browser_time_zone(): void

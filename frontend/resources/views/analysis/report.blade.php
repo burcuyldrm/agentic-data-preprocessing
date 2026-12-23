@@ -295,19 +295,6 @@
     {{-- Research provenance --}}
     <div class="card p-5">
         <h2 class="text-sm font-semibold text-gray-900 mb-3">Veri kaynağı</h2>
-        @if($research)
-        <dl class="text-xs space-y-1.5">
-            <div class="flex justify-between gap-3"><dt class="text-gray-500">Orijinal sorgu</dt><dd class="text-right">{{ $research['original_query'] ?? '—' }}</dd></div>
-            <div class="flex justify-between gap-3"><dt class="text-gray-500">İngilizce terimler</dt><dd class="text-right">{{ implode(', ', $research['intent']['keywords'] ?? []) }}</dd></div>
-            <div class="flex justify-between gap-3"><dt class="text-gray-500">Bulunan / reddedilen</dt><dd>{{ $research['total_candidates_found'] ?? 0 }} / {{ count($research['rejected_candidates'] ?? []) }}</dd></div>
-            @php
-                $selected = collect($research['top_candidates'] ?? [])->first(fn ($c) => ($c['source'] ?? null) === ($research['source'] ?? null) && (string) ($c['source_id'] ?? '') === (string) ($research['source_dataset_id'] ?? ''));
-            @endphp
-            <div class="flex justify-between gap-3"><dt class="text-gray-500">Lisans</dt><dd class="text-right">{{ $research['license'] ?? $selected['license'] ?? 'Lisans bilgisi yok' }}</dd></div>
-            <div class="flex justify-between gap-3"><dt class="text-gray-500">Araştırma LLM çağrısı</dt><dd>{{ $research['llm_calls_used'] ?? 0 }}</dd></div>
-        </dl>
-        @if(!empty($research['selection_rationale']))<p class="text-[11px] text-gray-600 mt-3">{{ $research['selection_rationale'] }}</p>@endif
-        @else
         @php
             $sourceId = (string) ($run['source_dataset_id'] ?? '');
             $origin = $sourceId === '' ? null : match ($run['dataset_source'] ?? null) {
@@ -315,19 +302,37 @@
                 'uci' => ['UCI', 'https://archive.ics.uci.edu/dataset/'.rawurlencode($sourceId)],
                 default => null,
             };
+            $licenseInfo = $run;
+            if (empty($run['license']) && $research) {
+                // Reports created before licences were stored: the candidate as the source described it then.
+                $licenseInfo = !empty($research['license']) ? $research : (collect($research['top_candidates'] ?? [])->first(
+                    fn ($c) => ($c['source'] ?? null) === ($research['source'] ?? null) && (string) ($c['source_id'] ?? '') === (string) ($research['source_dataset_id'] ?? '')
+                ) ?? []);
+            }
         @endphp
-        @if($origin)
         <dl class="text-xs space-y-1.5">
-            <div class="flex justify-between"><dt class="text-gray-500">Kaynak</dt><dd class="text-right">{{ $origin[0] }}:{{ $sourceId }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">Lisans</dt><dd class="text-right">{{ 'Bu raporda kayıtlı değil; kaynak sayfasına bakın' }}</dd></div>
+            @if($research)
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Orijinal sorgu</dt><dd class="text-right">{{ $research['original_query'] ?? '—' }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">İngilizce terimler</dt><dd class="text-right">{{ implode(', ', $research['intent']['keywords'] ?? []) }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Bulunan / reddedilen</dt><dd>{{ $research['total_candidates_found'] ?? 0 }} / {{ count($research['rejected_candidates'] ?? []) }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Araştırma LLM çağrısı</dt><dd>{{ $research['llm_calls_used'] ?? 0 }}</dd></div>
+            @endif
+            @if($origin)
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Kaynak</dt><dd class="text-right">{{ $origin[0] }}:{{ $sourceId }}</dd></div>
+            @endif
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Lisans</dt><dd class="text-right"><x-license :data="$licenseInfo" /></dd></div>
         </dl>
+        @if($origin)
         <a href="{{ $origin[1] }}" target="_blank" rel="noopener noreferrer" class="text-xs text-violet-600 hover:underline mt-3 inline-block">Kaynak sayfası ↗</a>
+        @endif
+        @if($research)
+        @if(!empty($research['selection_rationale']))<p class="text-[11px] text-gray-600 mt-3">{{ $research['selection_rationale'] }}</p>@endif
+        @elseif($origin)
         <p class="text-[11px] text-gray-500 mt-3">Analiz, kayıtlı bir veri setiyle başlatıldı; bu iş içinde otomatik araştırma adımı çalışmadı.</p>
         @elseif(($run['dataset_source'] ?? null) === 'upload')
-        <p class="text-xs text-gray-500">Kullanıcının yüklediği CSV dosyası. Lisans bilgisi yok.</p>
+        <p class="text-[11px] text-gray-500 mt-3">Kullanıcının yüklediği CSV dosyası.</p>
         @else
-        <p class="text-xs text-gray-500">Analiz, kayıtlı bir veri setiyle başlatıldı. Kaynak ve lisans bilgisi yok.</p>
-        @endif
+        <p class="text-[11px] text-gray-500 mt-3">Analiz, kayıtlı bir veri setiyle başlatıldı. Kaynak bilgisi yok.</p>
         @endif
     </div>
 </div>

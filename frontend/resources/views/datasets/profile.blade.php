@@ -20,6 +20,8 @@
 @if(!empty($dataset))
 <div x-data="profilePage(@js($id), @js($dataset['default_target'] ?? null))" x-cloak class="space-y-6">
 
+    <p class="text-xs text-gray-600"><span class="text-gray-500">Kaynak:</span> {{ $dataset['source'] ?? '—' }}{{ !empty($dataset['source_dataset_id']) ? ':'.$dataset['source_dataset_id'] : '' }} · <span class="text-gray-500">Lisans:</span> <x-license :data="$dataset" /></p>
+
     <div class="card p-4 flex flex-wrap items-end gap-3">
         <div>
             <label for="profile-target" class="block text-[11px] text-gray-500 mb-1">Hedef değişken</label>

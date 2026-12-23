@@ -426,7 +426,7 @@ function workspace(jobId, statusUrl, reportBase) {
             const r = this.job.research;
             if (!r.source) { return '—'; }
             const c = (r.top_candidates || []).find(x => x.source === r.source && String(x.source_id) === String(r.source_dataset_id));
-            return r.license || c?.license || 'Lisans bilgisi yok';
+            return r.license || c?.license || 'Bilinmiyor / doğrulanmadı';
         },
 
         agentDot(state) {

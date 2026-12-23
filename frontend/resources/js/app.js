@@ -120,7 +120,7 @@ window.adi = {
     },
 
     license(candidate) {
-        return candidate?.license ? 'Lisans: ' + candidate.license : 'Lisans bilgisi yok';
+        return 'Lisans: ' + (candidate?.license || 'Bilinmiyor / doğrulanmadı');
     },
 
     candidateSize(c) {

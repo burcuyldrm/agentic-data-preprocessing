@@ -87,7 +87,7 @@
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
                 <thead class="bg-gray-50 text-xs text-gray-500"><tr>
-                    <th class="px-4 py-2 text-left">#</th><th class="px-4 py-2 text-left">Ad</th><th class="px-4 py-2 text-left">Kaynak</th>
+                    <th class="px-4 py-2 text-left">#</th><th class="px-4 py-2 text-left">Ad</th><th class="px-4 py-2 text-left">Kaynak</th><th class="px-4 py-2 text-left">Lisans</th>
                     <th class="px-4 py-2 text-right">Satır</th><th class="px-4 py-2 text-right">Sütun</th><th class="px-4 py-2 text-left">Varsayılan hedef</th>
                     <th class="px-4 py-2 text-right">Analizleriniz</th><th class="px-4 py-2"></th>
                 </tr></thead>
@@ -97,6 +97,7 @@
                         <td class="px-4 py-2 text-gray-400 text-xs">{{ $d['id'] }}</td>
                         <td class="px-4 py-2 font-medium">{{ $d['name'] }}</td>
                         <td class="px-4 py-2 text-xs">{{ $d['source'] }}{{ !empty($d['source_dataset_id']) ? ':'.$d['source_dataset_id'] : '' }}</td>
+                        <td class="px-4 py-2 text-xs"><x-license :data="$d" /></td>
                         <td class="px-4 py-2 text-right text-xs">{{ $d['row_count'] ?? '—' }}</td>
                         <td class="px-4 py-2 text-right text-xs">{{ $d['column_count'] ?? '—' }}</td>
                         <td class="px-4 py-2 text-xs">{{ $d['default_target'] ?? '—' }}</td>
@@ -111,7 +112,7 @@
                         </td>
                     </tr>
                     @empty
-                    <tr><td colspan="8" class="px-4 py-8 text-center text-gray-400 text-sm">{{ $error ? 'Liste alınamadı.' : 'Kayıtlı veri seti yok.' }}</td></tr>
+                    <tr><td colspan="9" class="px-4 py-8 text-center text-gray-400 text-sm">{{ $error ? 'Liste alınamadı.' : 'Kayıtlı veri seti yok.' }}</td></tr>
                     @endforelse
                 </tbody>
             </table>
