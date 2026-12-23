@@ -9,26 +9,27 @@ numpy==2.5.4
 scikit-learn==1.9.1
 
 # Web framework ve sunucu
-fastapi==0.115.6
+fastapi==0.168.4
+starlette==1.11.2
 uvicorn[standard]==0.32.1
-python-multipart==0.0.20
+python-multipart==0.0.37
 
 # Kimlik doğrulama
 # PyJWT: python-jose[cryptography] yerine; macOS Anaconda ortamında
 # cryptography 43.x + OpenSSL çakışması Fatal SIGABRT veriyordu.
-PyJWT==2.8.0
+PyJWT==2.15.1
 bcrypt==5.0.0
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 pydantic[email]==2.14.3
 
 # LLM sağlayıcı
 openai==3.59.0
 
 # Gemini sağlayıcı (google-genai >= 1.0.0 gerektirir)
-google-genai>=1.0.0
+google-genai==3.9.0
 
 # Araştırma ajanı — veri seti keşfi
-openml>=0.14.0
-liac-arff>=2.5.0  # OpenML ARFF dosyalarını okumak için
-ucimlrepo>=0.0.3
-requests>=2.31.0
+openml==0.15.1
+liac-arff==2.5.0  # OpenML ARFF dosyalarını okumak için
+ucimlrepo==0.0.7
+requests==2.34.2
