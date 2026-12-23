@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use App\Support\ApiError;
 use Illuminate\View\View;
 
 class DatasetController extends Controller
@@ -19,8 +20,8 @@ class DatasetController extends Controller
 
         try {
             $datasets = $this->api->getDatasets(['limit' => 100]);
-        } catch (\Throwable) {
-            $error = 'Veri setleri alınamadı. Backend servisi çalışıyor mu?';
+        } catch (\Throwable $e) {
+            $error = ApiError::message($e, 'Veri setleri alınamadı.');
         }
 
         return view('datasets.index', compact('datasets', 'error'));
@@ -37,8 +38,7 @@ class DatasetController extends Controller
         try {
             $dataset = $this->api->getDataset($id);
         } catch (\Throwable $e) {
-            $status = method_exists($e, 'response') ? $e->response?->status() : 0;
-            $error = $status === 404 ? 'Veri seti bulunamadı.' : 'Veri seti bilgileri alınamadı.';
+            $error = ApiError::status($e) === 404 ? 'Veri seti bulunamadı.' : ApiError::message($e, 'Veri seti bilgileri alınamadı.');
         }
 
         return view('datasets.profile', compact('dataset', 'error', 'id'));

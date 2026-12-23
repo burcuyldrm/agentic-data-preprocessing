@@ -29,16 +29,16 @@ Route::middleware(RequireAuth::class)->group(function () {
     Route::post('/analysis', [AnalysisController::class, 'store'])->name('analysis.store');
     Route::get('/analysis/history', [AnalysisController::class, 'history'])->name('analysis.history');
     Route::get('/analysis/workspace', [AnalysisController::class, 'latestWorkspace'])->name('analysis.workspace.latest');
-    Route::get('/analysis/{jobId}/workspace', [AnalysisController::class, 'workspace'])->name('analysis.workspace');
-    Route::get('/analysis/{runId}/report', [AnalysisController::class, 'report'])->name('analysis.report');
+    Route::get('/analysis/{jobId}/workspace', [AnalysisController::class, 'workspace'])->where('jobId', '[A-Za-z0-9\-]+')->name('analysis.workspace');
+    Route::get('/analysis/{runId}/report', [AnalysisController::class, 'report'])->whereNumber('runId')->name('analysis.report');
 
     // JSON polling endpoint (called by browser JS)
-    Route::get('/api/job-status/{jobId}', [AnalysisController::class, 'jobStatus'])->name('analysis.job-status');
+    Route::get('/api/job-status/{jobId}', [AnalysisController::class, 'jobStatus'])->where('jobId', '[A-Za-z0-9\-]+')->name('analysis.job-status');
     Route::get('/api/runs', [AnalysisController::class, 'apiRuns'])->name('analysis.api-runs');
 
     // Datasets
     Route::get('/datasets', [DatasetController::class, 'index'])->name('datasets.index');
-    Route::get('/datasets/{id}/profile', [DatasetController::class, 'profile'])->name('datasets.profile');
+    Route::get('/datasets/{id}/profile', [DatasetController::class, 'profile'])->whereNumber('id')->name('datasets.profile');
 
     // Experiments
     Route::get('/experiments', [ExperimentController::class, 'index'])->name('experiments.index');

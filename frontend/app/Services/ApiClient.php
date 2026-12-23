@@ -3,11 +3,15 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Session;
 
 class ApiClient
 {
+    /** Request attribute set when the backend refuses the session's token. */
+    public const AUTH_REJECTED = 'api_auth_rejected';
+
     protected string $baseUrl;
 
     public function __construct()
@@ -20,10 +24,22 @@ class ApiClient
         $r = Http::baseUrl($this->baseUrl)->timeout($timeout)->connectTimeout(5)->acceptJson();
         $token = Session::get('api_token');
         if ($token) {
-            $r = $r->withToken($token);
+            // 401: missing/invalid token. 403: the backend's older reply for an expired token
+            // (it has no other use of 403). RequireAuth turns the flag into a login redirect.
+            $r = $r->withToken($token)->throw(function (Response $response) {
+                if (in_array($response->status(), [401, 403], true)) {
+                    self::forgetSession();
+                    request()->attributes->set(self::AUTH_REJECTED, true);
+                }
+            });
         }
 
         return $r;
+    }
+
+    public static function forgetSession(): void
+    {
+        Session::forget(['api_token', 'user_email', 'api_token_expires_at', 'dev_auto_login']);
     }
 
     /** @return array<string,mixed> */

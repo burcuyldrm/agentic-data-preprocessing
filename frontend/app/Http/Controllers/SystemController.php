@@ -20,7 +20,7 @@ class SystemController extends Controller
         try {
             $status = $this->api->getSystemStatus();
         } catch (\Throwable) {
-            $error = 'Backend servisine ulaşılamadı. FastAPI sunucusunun 127.0.0.1:8000 üzerinde çalıştığını kontrol edin.';
+            $error = 'Backend servisine ulaşılamadı. FastAPI sunucusunun ('.config('services.api.base_url').') çalıştığını kontrol edin.';
         }
 
         $frontend = [

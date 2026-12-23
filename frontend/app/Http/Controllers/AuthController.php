@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
 use App\Services\DevAutoLoginService;
+use App\Support\ApiError;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -44,14 +45,13 @@ class AuthController extends Controller
 
             return redirect()->route('dashboard');
         } catch (\Throwable $e) {
-            $status = isset($e->response) ? $e->response->status() : 0;
-            $message = match ($status) {
+            $message = match (ApiError::status($e)) {
                 401 => 'E-posta veya parola hatalı.',
                 422 => 'Geçersiz giriş bilgileri.',
-                default => 'Giriş yapılamadı. Backend çalışıyor mu? (http://localhost:8000)',
+                default => ApiError::message($e, 'Giriş yapılamadı.'),
             };
 
-            return back()->withInput()->with('error', $message);
+            return back()->withInput($request->only('email'))->with('error', $message);
         }
     }
 
@@ -79,29 +79,30 @@ class AuthController extends Controller
 
             return redirect()->route('dashboard')->with('success', 'Hesabınız oluşturuldu. Hoş geldiniz!');
         } catch (\Throwable $e) {
-            $status = isset($e->response) ? $e->response->status() : 0;
-            $message = match ($status) {
+            $message = match (ApiError::status($e)) {
                 409 => 'Bu e-posta adresi zaten kayıtlı.',
-                422 => 'Parola en az 8 karakter olmalıdır.',
-                default => 'Kayıt başarısız. Lütfen tekrar deneyin.',
+                422 => 'Kayıt bilgileri kabul edilmedi. '.(ApiError::detail($e) ?? 'E-posta ve parolayı kontrol edin.'),
+                default => ApiError::message($e, 'Kayıt tamamlanamadı.'),
             };
 
-            return back()->withInput()->with('error', $message);
+            return back()->withInput($request->only('email'))->with('error', $message);
         }
     }
 
     public function logout(Request $request): RedirectResponse
     {
-        session()->forget(['api_token', 'user_email', 'api_token_expires_at', 'dev_auto_login']);
+        ApiClient::forgetSession();
+        $request->session()->regenerate();
 
         return redirect()->route('login')->with('success', 'Başarıyla çıkış yaptınız.');
     }
 
     /**
-     * Store the JWT and its expiry in the session.
+     * Store the JWT and its expiry in a fresh session (prevents session fixation).
      */
     private function storeSession(string $token, string $email): void
     {
+        session()->regenerate();
         session([
             'api_token' => $token,
             'user_email' => $email,

@@ -3,24 +3,29 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use App\Support\ApiError;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 class AnalysisController extends Controller
 {
     public function __construct(protected ApiClient $api) {}
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        $datasetId = $this->idParam($request);
         $datasets = [];
+        $error = null;
         try {
             $datasets = $this->api->getDatasets(['limit' => 100]);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $error = ApiError::message($e, 'Kayıtlı veri setleri alınamadı.');
         }
 
-        return view('analysis.create', compact('datasets'));
+        return view('analysis.create', compact('datasets', 'datasetId', 'error'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -56,10 +61,9 @@ class AnalysisController extends Controller
 
             return redirect()->route('analysis.workspace', $jobId);
         } catch (\Throwable $e) {
-            $status = method_exists($e, 'response') ? $e->response?->status() : 0;
-            $message = match ($status) {
-                422 => 'Geçersiz analiz parametreleri. Hedef sütunu ve modu kontrol edin.',
-                default => 'Analiz başlatılamadı. Backend çalışıyor mu?',
+            $message = match (ApiError::status($e)) {
+                413, 422 => ApiError::detail($e) ?? 'Geçersiz analiz parametreleri. Hedef sütunu ve modu kontrol edin.',
+                default => ApiError::message($e, 'Analiz başlatılamadı.'),
             };
 
             return back()->withInput()->with('error', $message);
@@ -81,8 +85,8 @@ class AnalysisController extends Controller
             if (! empty($jobs[0]['job_id'])) {
                 return redirect()->route('analysis.workspace', $jobs[0]['job_id']);
             }
-        } catch (\Throwable) {
-            return redirect()->route('analysis.history')->with('error', 'Backend servisine ulaşılamadı.');
+        } catch (\Throwable $e) {
+            return redirect()->route('analysis.history')->with('error', ApiError::message($e, 'İşler alınamadı.'));
         }
 
         return redirect()->route('analysis.create')->with('error', 'Henüz başlatılmış bir iş yok. Yeni bir analiz başlatın.');
@@ -95,36 +99,33 @@ class AnalysisController extends Controller
 
             return response()->json($status);
         } catch (\Throwable $e) {
-            $httpStatus = method_exists($e, 'response') ? $e->response?->status() : 500;
-
-            return response()->json(['error' => 'Durum sorgulanamadı.'], $httpStatus ?: 500);
+            return response()->json(['error' => ApiError::message($e, 'Durum sorgulanamadı.')], ApiError::status($e) ?: 503);
         }
     }
 
-    public function report(int $runId): View
+    /**
+     * Result report. The run detail already contains the attempts and the final report (null
+     * while unfinished). The backend answers 404 both for unknown runs and other users' runs.
+     */
+    public function report(int $runId): Response
     {
         $run = [];
-        $report = null;
-        $attempts = [];
         $error = null;
+        $status = 200;
 
         try {
             $run = $this->api->getRun($runId);
-            $attempts = $this->api->getRunAttempts($runId);
         } catch (\Throwable $e) {
-            $error = 'Analiz detayları alınamadı.';
+            $status = ApiError::status($e) === 404 ? 404 : 200;
+            $error = $status === 404
+                ? 'Rapor bulunamadı. Bu analiz size ait değil veya silinmiş olabilir.'
+                : ApiError::message($e, 'Analiz detayları alınamadı.');
         }
 
-        try {
-            $report = $this->api->getRunReport($runId);
-        } catch (\Throwable) {
-            // Report may not exist yet
-        }
-
-        return view('analysis.report', compact('run', 'report', 'attempts', 'error', 'runId'));
+        return response()->view('analysis.report', compact('run', 'error', 'runId'), $status);
     }
 
-    public function history(Request $request): View|RedirectResponse
+    public function history(Request $request): View
     {
         $runs = [];
         $jobs = [];
@@ -132,10 +133,10 @@ class AnalysisController extends Controller
         $error = null;
         $perPage = 20;
         $filters = [
-            'status' => (string) $request->query('status', ''),
+            'status' => is_string($request->query('status')) ? $request->query('status') : '',
             'experiment_mode' => in_array($request->query('mode'), ['A', 'B', 'C', 'D'], true) ? $request->query('mode') : '',
-            'q' => mb_substr((string) $request->query('q', ''), 0, 100),
-            'dataset_id' => ctype_digit((string) $request->query('dataset_id', '')) ? (int) $request->query('dataset_id') : null,
+            'q' => is_string($request->query('q')) ? mb_substr($request->query('q'), 0, 100) : '',
+            'dataset_id' => $this->idParam($request),
         ];
         $statusFilter = $filters['status'];
         $page = max(1, (int) $request->query('page', 1));
@@ -149,19 +150,11 @@ class AnalysisController extends Controller
             if ($page === 1 && ! array_filter($filters)) {
                 $jobs = array_values(array_filter(
                     $this->api->getJobs(['limit' => 10]),
-                    fn ($job) => in_array($job['status'], ['running', 'failed', 'interrupted'], true) && empty($job['run_id'])
+                    fn ($job) => $job['status'] !== 'completed' && empty($job['run_id'])
                 ));
             }
         } catch (\Throwable $e) {
-            $status = method_exists($e, 'response') ? $e->response?->status() : 0;
-            if ($status === 401) {
-                session()->forget(['api_token', 'user_email']);
-
-                return redirect()->route('login')->with('error', 'Oturumunuzun süresi doldu. Lütfen tekrar giriş yapın.');
-            }
-            $error = $status === 0
-                ? 'Backend\'e bağlanılamadı. Servis çalışıyor mu?'
-                : 'Analiz geçmişi alınamadı. (HTTP '.$status.')';
+            $error = ApiError::message($e, 'Analiz geçmişi alınamadı.');
         }
 
         $lastPage = max(1, (int) ceil($total / $perPage));
@@ -179,8 +172,8 @@ class AnalysisController extends Controller
             $runs = $this->api->getRuns($params);
 
             return response()->json($runs);
-        } catch (\Throwable) {
-            return response()->json([]);
+        } catch (\Throwable $e) {
+            return response()->json(['error' => ApiError::message($e, 'Analizler alınamadı.')], ApiError::status($e) ?: 503);
         }
     }
 }

@@ -78,7 +78,8 @@ return [
     |
     */
 
-    'locale' => env('APP_LOCALE', 'en'),
+    // The interface is Turkish only, so this is fixed rather than read from .env.
+    'locale' => 'tr',
 
     'fallback_locale' => env('APP_FALLBACK_LOCALE', 'en'),
 
