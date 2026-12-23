@@ -1,6 +1,6 @@
 # Varsayımlar ve Belirsizlikler
 
-Bu dosya, diyagram tasarımı sırasında proje öneri formunda açıkça belirtilmeyen konularda yapılan varsayımları belgelemektedir.
+Bu dosya, diyagram tasarımı sırasında proje öneri formunda açıkça belirtilmeyen konularda yapılan varsayımları belgelemektedir. Tasarım aşamasına aittir; sonradan verilen kararlar [teknoloji yığını](../technology-stack.md) ve [mimari](../mimari.md) belgelerindedir.
 
 ---
 

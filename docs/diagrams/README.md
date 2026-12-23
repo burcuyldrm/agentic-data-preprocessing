@@ -4,6 +4,13 @@ Bu klasör, **Deneyim Belleği ve Özdenetim Mekanizmalarına Sahip Çok Ajanlı
 
 Geliştirici: Burcu Yıldırım — Yapay Zeka ve Veri Mühendisliği Tasarımı Dersi
 
+> **Tasarım aşaması belgeleri.** Bu diyagramlar kodlamadan önce çizildi. Çalışan sistemin diyagramları: [mimari](../mimari.md). Başlıca farklar:
+> - Arayüz Laravel ile yapıldı. Uç noktalar `/analyze` ve `/status` yerine `/analysis/...` altındadır ([API](../api.md)).
+> - "%2 iyileşmede dur" kuralı yoktur. Döngü, art arda iki iyileşmeyen denemede veya sınırlar dolunca durur.
+> - Aday bulunamazsa ölçütler kendiliğinden genişletilmez; iş `no_suitable_dataset` ile sonlanır.
+> - Hiç geçerli strateji yoksa Yöntem A'ya dönülmez; çalıştırma başarısız olur.
+> - Analysis Agent LLM kullanmaz.
+
 ---
 
 ## Diyagram Listesi
