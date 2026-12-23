@@ -1,0 +1,24 @@
+{
+  "entries": [
+    {
+      "sha256": "bef36be18cde990ab443fcd45d620f6d24d1bacd6bcd56e6a5f70490a0ec5072",
+      "locked_at_utc": "2026-12-23T18:21:50+00:00",
+      "reason": "Sürüm 1.0: hiçbir koşu yapılmadan önce kilitlendi"
+    },
+    {
+      "sha256": "b887245bb0d1c56a31516261e5ca611777e71c12c4ac801e3a50a788429082bb",
+      "locked_at_utc": "2026-12-23T18:26:54+00:00",
+      "reason": "Sürüm 1.1: yerel kayıt açıklaması ve skor görülmeden hesaplanan bellek isabeti; karar kuralları değişmedi"
+    },
+    {
+      "sha256": "5e16e15def8bd448b767fb9f6d24b7e81de949e4f57e7be39deef59e4a65b5a5",
+      "locked_at_utc": "2026-12-23T18:34:16+00:00",
+      "reason": "Sürüm 1.2: deterministik politika ve C-B yorumu; ızgaradan önce, karar kuralları değişmedi"
+    },
+    {
+      "sha256": "202f0ea628daf7646352ed930a12dce441e58583f7d33e5a93545780194a3750",
+      "locked_at_utc": "2026-12-23T18:35:56+00:00",
+      "reason": "Sürüm 1.3: California Housing/tohum 42 çakışması sınırlılık olarak eklendi; ızgaradan önce, karar kuralları değişmedi"
+    }
+  ]
+}
