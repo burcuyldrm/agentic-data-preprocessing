@@ -15,9 +15,9 @@ Route::get('/', fn () => redirect()->route('dashboard'));
 
 // Auth routes (unauthenticated)
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'login'])->name('login.post');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login.post');
 Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-Route::post('/register', [AuthController::class, 'register'])->name('register.post');
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:register')->name('register.post');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 // Protected routes
@@ -51,12 +51,12 @@ Route::middleware(RequireAuth::class)->group(function () {
 
     // Browser JSON endpoints (allow-listed FastAPI proxies; token stays server-side)
     Route::prefix('api')->name('api.')->controller(ApiProxyController::class)->group(function () {
-        Route::post('/jobs', 'startJob')->middleware('throttle:20,1')->name('jobs.start');
+        Route::post('/jobs', 'startJob')->middleware('throttle:jobs-start')->name('jobs.start');
         Route::get('/jobs', 'jobs')->name('jobs.index');
         Route::get('/jobs/{jobId}', 'job')->where('jobId', '[A-Za-z0-9\-]+')->name('jobs.show');
-        Route::post('/research/search', 'researchSearch')->middleware('throttle:10,1')->name('research.search');
-        Route::post('/research/register', 'researchRegister')->middleware('throttle:10,1')->name('research.register');
-        Route::post('/datasets/upload', 'uploadDataset')->middleware('throttle:10,1')->name('datasets.upload');
+        Route::post('/research/search', 'researchSearch')->middleware('throttle:research-search')->name('research.search');
+        Route::post('/research/register', 'researchRegister')->middleware('throttle:research-register')->name('research.register');
+        Route::post('/datasets/upload', 'uploadDataset')->middleware('throttle:dataset-upload')->name('datasets.upload');
         Route::get('/datasets/{id}/preview', 'datasetPreview')->whereNumber('id')->name('datasets.preview');
         Route::get('/datasets/{id}/profile', 'datasetProfile')->whereNumber('id')->name('datasets.profile');
         Route::get('/memory/experiences', 'memoryExperiences')->name('memory.experiences');

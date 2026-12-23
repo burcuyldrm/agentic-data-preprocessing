@@ -47,8 +47,11 @@ class ApiError
 
     public static function rateLimitMessage(Throwable $e): string
     {
-        $seconds = self::retryAfter($e);
+        return self::waitMessage(self::retryAfter($e));
+    }
 
+    public static function waitMessage(?int $seconds): string
+    {
         return 'Çok fazla istek gönderildi. '.($seconds
             ? "Lütfen {$seconds} saniye sonra tekrar deneyin."
             : 'Lütfen biraz bekleyip tekrar deneyin.');
