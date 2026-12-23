@@ -973,6 +973,26 @@ class TestGeminiLLMClientRetry:
             assert underlying.models.generate_content.call_count == expected_calls, code
             assert client.last_call_error_reason == reason
 
+    def test_transport_errors_are_retried(self):
+        """SDK, zaman aşımı ve bağlantı hatalarını ham httpx/httpx2 sınıflarıyla iletir."""
+        import httpx
+        import httpx2
+        from google.genai import errors as sdk_errors
+
+        cases = [
+            (httpx2.ReadTimeout("x"), "timeout"),
+            (httpx.ReadTimeout("x"), "timeout"),
+            (httpx2.ConnectError("x"), "connection_error"),
+        ]
+        for exc, reason in cases:
+            client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+            client._errors = sdk_errors
+            underlying.models.generate_content.side_effect = exc
+            with patch("time.sleep"):
+                assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is None
+            assert underlying.models.generate_content.call_count == 2
+            assert client.last_call_error_reason == reason
+
     def test_retry_after_header_is_read_from_sdk_response(self):
         from google.genai import errors as sdk_errors
 

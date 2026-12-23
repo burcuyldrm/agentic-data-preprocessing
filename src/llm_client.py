@@ -1386,15 +1386,25 @@ class GeminiLLMClient(_ProviderLLMClient):
                 return "auth"
             # 400/402/404 gibi istek hataları yinelenince düzelmez; çağrı boşa harcanmaz.
             return "transient" if code in (None, 408, 429) else "fatal"
-        if isinstance(exc, self._errors.ServerError):
+        if isinstance(exc, self._errors.ServerError) or self._is_transport_error(exc):
             return "transient"
         return "fatal"
+
+    @staticmethod
+    def _is_transport_error(exc: Exception) -> bool:
+        """SDK zaman aşımı ve bağlantı hatalarını sarmadan, httpx/httpx2 sınıfıyla iletir."""
+        return any(
+            cls.__name__ == "TransportError" and cls.__module__.split(".")[0] in ("httpx", "httpx2")
+            for cls in type(exc).__mro__
+        )
 
     def _error_reason(self, exc: Exception) -> str:
         if isinstance(exc, self._errors.ClientError):
             return f"client_error_{self._error_code(exc) or 429}"
         if isinstance(exc, self._errors.ServerError):
             return f"server_error_{self._error_code(exc) or 503}"
+        if self._is_transport_error(exc) and "timeout" not in type(exc).__name__.lower():
+            return "connection_error"
         return super()._error_reason(exc)
 
     def _call_api(self, system_prompt: str, user_prompt: str, purpose: str = "research") -> Optional[str]:
