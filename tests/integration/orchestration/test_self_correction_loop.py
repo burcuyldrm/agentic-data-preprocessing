@@ -9,6 +9,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from src.core.hashing import compute_strategy_signature
@@ -263,3 +264,26 @@ def test_research_failure_stops_before_analysis(db):
         job = _start_job(db, "is-2", {"query": "örnek", "llm_mode": "deterministic"})
     assert (job["status"], job["termination_reason"]) == ("failed", "research_failed")
     assert query(db, "SELECT id FROM analysis_runs") == []
+
+
+def test_ineffective_memory_repeat_is_rejected_and_not_counted_as_non_improving(tmp_path, db):
+    """
+    Bellekten gelen iki strateji bu veri setinde aynı hatta karşılık geliyorsa
+    ikincisi değerlendirilmez ve erken durdurma sayacını artırmaz.
+    """
+    full = make_frame(3)
+    full["x2"] = full["x2"].fillna(0.0)
+    full["cat"] = np.where(full["x1"] > 0, "a", "b")
+    past = write_csv(make_frame(2), tmp_path / "gecmis.csv")
+    with _scores([0.60, 0.70]):
+        run(past, db, "C", llm=_Scripted({"scaling_method": "minmax"},
+                                         {"scaling_method": "minmax", "imputation_numeric": "knn"}))
+    events = []
+    with _scores([0.50, 0.40, 0.60, 0.61, 0.62]):
+        result, _ = run(write_csv(full, tmp_path / "tam.csv"), db, "D", events=events)
+
+    assert [a.decision_source.startswith("memory") for a in result.attempts][:2] == [True, False]
+    rejected = [e[3] for e in events if e[1] == "strategy_rejected"]
+    assert [(r["attempt_number"], r["reason"]) for r in rejected] == [(2, "duplicate")]
+    # 0.50 → 0.40 tek iyileşmeyen denemedir; döngü sürer ve 0.60'a ulaşır.
+    assert result.best_cv_score > 0.50

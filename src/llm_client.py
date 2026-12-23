@@ -473,6 +473,9 @@ class RuleBasedStrategyClient(StubLLMClient):
             "has_categorical": has_categorical,
             "features":        int(profile.get("feature_count") or (numeric or 0) + (categorical or 0)),
             "missing":         float(missing or 0.0),
+            # Toplam eksik oranı sütun türünü ayırmaz; tür bilgisi kısıt metninden gelir.
+            "numeric_missing":     bool(missing) and "no missing values in numeric" not in constraints,
+            "categorical_missing": bool(missing) and "no missing values in categorical" not in constraints,
             "skewed":          int(profile.get("skewed_numeric_columns") or 0),
             "outlier_columns": int(profile.get("outlier_heavy_columns") or 0),
             "outlier_ratio":   float(profile.get("mean_outlier_ratio") or 0.0),
@@ -528,7 +531,6 @@ class RuleBasedStrategyClient(StubLLMClient):
         """(boyut, değer, kanıt gücü, gerekçe) listesi — yalnızca etkili olabilecek değişiklikler."""
         moves: list[tuple[str, str, int, str]] = []
         numeric, categorical = facts["has_numeric"], facts["has_categorical"]
-        has_missing  = facts["missing"] > 0
         has_outliers = facts["outlier_columns"] > 0 or facts["outlier_ratio"] >= _RB_OUTLIER_RATIO
         outlier_text = (
             f"ortalama IQR aykırı oranı %{100 * facts['outlier_ratio']:.1f}, "
@@ -539,10 +541,10 @@ class RuleBasedStrategyClient(StubLLMClient):
         if numeric and has_outliers:
             moves.append(("outlier_handling", "clip", 2 if facts["outlier_columns"] else 1,
                           f"{outlier_text}; kırpma kaldıraç etkisini sınırlar."))
-        if numeric and has_missing and facts["knn_allowed"] and facts["numeric"] >= _RB_KNN_MIN_NUMERIC:
+        if numeric and facts["numeric_missing"] and facts["knn_allowed"] and facts["numeric"] >= _RB_KNN_MIN_NUMERIC:
             moves.append(("imputation_numeric", "knn", 2 if facts["missing"] >= _RB_HEAVY_MISSING else 1,
                           f"{missing_text}; KNN değişkenler arası yapıyı kullanır."))
-        if categorical and has_missing:
+        if categorical and facts["categorical_missing"]:
             moves.append(("imputation_categorical", "constant",
                           2 if facts["missing"] >= _RB_HEAVY_MISSING else 1,
                           f"{missing_text}; eksiklik ayrı kategori olarak kodlanır."))
@@ -559,7 +561,7 @@ class RuleBasedStrategyClient(StubLLMClient):
         if numeric and not has_outliers:
             moves.append(("scaling_method", "minmax", 1,
                           "aykırı değer oranı düşük; sınırlı aralık ölçekleme güvenlidir."))
-        if numeric and has_missing:
+        if numeric and facts["numeric_missing"]:
             other = "mean" if initial["imputation_numeric"] == "median" else "median"
             moves.append(("imputation_numeric", other, 1, f"{missing_text}; alternatif merkez ölçüsü."))
         if numeric and has_outliers:
@@ -567,9 +569,9 @@ class RuleBasedStrategyClient(StubLLMClient):
                           f"{outlier_text}; aşırı satırlar yalnızca eğitim katından çıkarılır."))
         # Başlangıç bellekten geldiyse profil tabanlı değerler de aday olmalıdır.
         for dimension in _STRATEGY_FIELD_ORDER:
-            if dimension == "imputation_numeric" and not (numeric and has_missing):
+            if dimension == "imputation_numeric" and not (numeric and facts["numeric_missing"]):
                 continue
-            if dimension == "imputation_categorical" and not (categorical and has_missing):
+            if dimension == "imputation_categorical" and not (categorical and facts["categorical_missing"]):
                 continue
             if dimension in ("scaling_method", "outlier_handling") and not numeric:
                 continue

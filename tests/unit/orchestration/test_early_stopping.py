@@ -36,6 +36,8 @@ def _make_classification_csv(n: int = 80, seed: int = 0) -> str:
     y = (X[:, 0] + X[:, 1] > 0).astype(int)
     df = pd.DataFrame(X, columns=["a", "b", "c", "d"])
     df["target"] = y
+    # Eksik değer olmadan doldurma yöntemi etkisizdir ve denemeler tekrar sayılır.
+    df.loc[::6, "d"] = np.nan
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".csv")
     df.to_csv(tmp.name, index=False)
     return tmp.name
@@ -48,6 +50,7 @@ def _make_regression_csv(n: int = 80, seed: int = 0) -> str:
     y = X[:, 0] * 2 + rng.normal(size=n) * 0.1
     df = pd.DataFrame(X, columns=["x1", "x2", "x3"])
     df["target"] = y
+    df.loc[::6, "x3"] = np.nan
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".csv")
     df.to_csv(tmp.name, index=False)
     return tmp.name
