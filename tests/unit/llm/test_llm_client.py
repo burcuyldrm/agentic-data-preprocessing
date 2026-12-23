@@ -157,11 +157,16 @@ class TestLLMConfigFromEnv:
             config = LLMConfig.from_env()
             assert config.fallback_enabled is True, f"{val!r} için başarısız"
 
-    def test_fallback_false_by_default(self, monkeypatch):
+    def test_fallback_true_by_default(self, monkeypatch):
+        """#12: LLM yanıt vermediğinde fallback otomatik devreye girmelidir (varsayılan açık)."""
         monkeypatch.delenv("LLM_PROVIDER", raising=False)
         monkeypatch.delenv("LLM_FALLBACK_ENABLED", raising=False)
-        config = LLMConfig.from_env()
-        assert config.fallback_enabled is False
+        assert LLMConfig.from_env().fallback_enabled is True
+
+    def test_fallback_can_be_disabled(self, monkeypatch):
+        monkeypatch.delenv("LLM_PROVIDER", raising=False)
+        monkeypatch.setenv("LLM_FALLBACK_ENABLED", "false")
+        assert LLMConfig.from_env().fallback_enabled is False
 
     def test_base_url_passthrough(self, monkeypatch):
         monkeypatch.setenv("LLM_PROVIDER", "openai")
@@ -764,7 +769,8 @@ def _make_gemini_client(timeout: float = 30.0) -> GeminiLLMClient:
     Constructor sonrası _client ve _errors MagicMock ile değiştirilir.
     max_retries=0 ile oluşturulur; hata senaryolarında time.sleep çağrısını önler.
     """
-    cfg = LLMConfig(provider="gemini", api_key="fake-key", timeout_seconds=timeout, max_retries=0)
+    cfg = LLMConfig(provider="gemini", api_key="fake-key", timeout_seconds=timeout, max_retries=0,
+                    fallback_enabled=False)  # bu yardımcı fallback'siz davranışı sınar
     with patch("google.genai.Client"), \
          patch("google.genai.types.HttpOptions"), \
          patch("google.genai.types.HttpRetryOptions"):
