@@ -48,7 +48,12 @@ from src.experience_memory.retrieval import (
     update_retrieval_usage,
 )
 from src.experience_memory.store import safe_record_attempt
-from src.llm_client import StubLLMClient, create_llm_client
+from src.llm_client import (
+    DECISION_SOURCE_RULE_BASED,
+    RuleBasedStrategyClient,
+    StubLLMClient,
+    create_llm_client,
+)
 from src.memory import create_analysis_run, save_analysis_report, update_analysis_run
 from src.orchestration.config import OrchestratorConfig
 from src.orchestration.models import AnalysisResult, AttemptRecord
@@ -127,6 +132,7 @@ class _RunContext:
     termination_reason:  str = ""
     deadline_ts:         Optional[float] = None
     emit:                EmitFn = _noop_emit
+    protocol:            dict = field(default_factory=dict)
     # _evaluate_final
     final_scores: Optional[dict] = None
 
@@ -193,6 +199,9 @@ class Orchestrator:
         ctx.job_id      = job_id
 
         try:
+            set_seed = getattr(self.llm, "set_seed", None)
+            if callable(set_seed):
+                set_seed(self.config.random_seed)
             df = self._load_and_register(
                 ctx, csv_path, target, user_request, user_id,
                 dataset_id=dataset_id, dataset_name=dataset_name, llm_mode=llm_mode,
@@ -349,6 +358,10 @@ class Orchestrator:
             "secondary_metric": "balanced_accuracy" if ctx.task_type == "classification" else "mae",
             "preprocessing_fit_scope": "training folds only",
         }
+        if ctx.cfg.experiment_mode in ("C", "D"):
+            info = getattr(self.llm, "reproducibility_info", None)
+            protocol["llm"] = dict(info) if isinstance(info, dict) else {"client": type(self.llm).__name__}
+        ctx.protocol = protocol
         stored_profile = dict(prepared.extended_profile)
         stored_profile["preparation"] = self.analysis_agent.describe_preparation(prepared)
         stored_profile["fingerprint"] = ctx.fingerprint
@@ -667,6 +680,8 @@ class Orchestrator:
                     "cv_scores_detail": cv_result.get("cv_scores_detail"),
                     "duration_seconds": cv_result.get("duration_seconds"),
                 }
+            if record.llm_usage:
+                metrics = {**(metrics or {}), "llm": record.llm_usage}
             ctx.conn.execute(
                 """
                 UPDATE evaluation_attempts
@@ -683,6 +698,65 @@ class Orchestrator:
             ctx.conn.commit()
         except Exception as exc:  # pragma: no cover
             logger.warning("Deneme açıklaması kaydedilemedi: %s", exc)
+
+    def _save_rejected_attempt(self, ctx: _RunContext, record: AttemptRecord, llm_calls: int) -> None:
+        """
+        Reddedilen denemeyi evaluation_attempts'e status='invalid' ile yazar (#11).
+
+        strategy_id NOT NULL + FK olduğundan strateji önce kataloğa eklenmelidir.
+        Şema CHECK kısıtına uymayan veya alanı eksik stratejiler kataloğa
+        yazılamaz; başka bir değere çevirmek yanlış kayıt üretir. Bu durumda
+        deneme yalnızca sonuç nesnesinde ve olay günlüğünde kalır.
+        """
+        required = ("imputation_numeric", "imputation_categorical", "scaling_method", "encoding_method")
+        try:
+            if any(not isinstance(record.strategy.get(k), str) for k in required):
+                raise ValueError("zorunlu strateji alanı eksik")
+            strategy_id = upsert_strategy(ctx.conn, record.strategy)
+            save_evaluation_attempt(
+                ctx.conn, ctx.run_id, strategy_id,
+                {
+                    "attempt_number":      record.attempt_number,
+                    "model_type":          "logistic_regression" if ctx.task_type == "classification"
+                                           else "ridge_regression",
+                    "primary_metric_name": record.primary_metric,
+                    "cv_primary_score":    None,
+                    "duration_seconds":    record.duration_seconds,
+                    "llm_call_count":      llm_calls,
+                    "status":              "invalid",
+                    "error_message":       record.error_message,
+                },
+            )
+            record.strategy_id = strategy_id
+            self._annotate_attempt(ctx, record, None)
+            update_analysis_run(ctx.conn, ctx.run_id, "running", attempt_count=record.attempt_number)
+        except Exception as exc:
+            ctx.conn.rollback()
+            logger.warning("Reddedilen deneme #%d kaydedilemedi: %s", record.attempt_number, exc)
+
+    def _usage_snapshot(self) -> tuple[int, int]:
+        """(önbellek isabeti, kullanım kaydı sayısı) — deneme başına farkı almak için."""
+        return (
+            int(getattr(self.llm, "session_cache_hits", 0) or 0),
+            len(getattr(self.llm, "session_usage", None) or []),
+        )
+
+    def _usage_since(self, before: tuple[int, int], provider_calls: int) -> Optional[dict]:
+        """Tek denemenin LLM maliyeti; gerçek sağlayıcı yoksa None."""
+        if not getattr(self.llm, "is_real_provider", False):
+            return None
+        calls = list(getattr(self.llm, "session_usage", None) or [])[before[1]:]
+        return {
+            "provider_calls": provider_calls,
+            "cache_hits":     int(getattr(self.llm, "session_cache_hits", 0) or 0) - before[0],
+            "fallback_used":  bool(getattr(self.llm, "last_call_used_fallback", False)),
+            **_sum_tokens(calls),
+        }
+
+    def _token_totals(self) -> Optional[dict]:
+        if not getattr(self.llm, "is_real_provider", False):
+            return None
+        return _sum_tokens(list(getattr(self.llm, "session_usage", None) or []))
 
     def _record_memory_experience(
         self, ctx: _RunContext, record: AttemptRecord, llm_calls: int, status: Optional[str] = None,
@@ -746,10 +820,12 @@ class Orchestrator:
                 break
 
             pre_provider_calls     = self.llm.session_provider_calls
+            pre_usage              = self._usage_snapshot()
             strategy, source, rationale, mem_meta = self._select_strategy(
                 ctx, mem_iter, tried_signatures, attempt_num, attempts, last_feedback,
             )
             attempt_provider_delta = self.llm.session_provider_calls - pre_provider_calls
+            attempt_usage          = self._usage_since(pre_usage, attempt_provider_delta)
 
             if strategy is None:
                 if self.llm.budget_exhausted:
@@ -772,7 +848,7 @@ class Orchestrator:
                      f"Deneme #{attempt_num} stratejisi önerildi (kaynak: {source}).",
                      {"attempt_number": attempt_num, "strategy": clean_strategy,
                       "decision_source": source, "rationale": rationale, "memory": mem_meta,
-                      "provider_calls": attempt_provider_delta})
+                      "provider_calls": attempt_provider_delta, "llm_usage": attempt_usage})
 
             sig = compute_strategy_signature(clean_strategy)
             eff_sig = (self.analysis_agent.effective_signature(clean_strategy, ctx.prepared)
@@ -803,8 +879,10 @@ class Orchestrator:
                     error_message      = reason if reason != "OK" else "Geçersiz strateji parametreleri.",
                     decision_source    = source,
                     rationale          = rationale,
+                    llm_usage          = attempt_usage,
                 )
                 attempts.append(record)
+                self._save_rejected_attempt(ctx, record, attempt_provider_delta)
                 ctx.emit("orchestrator", "strategy_rejected",
                          f"Deneme #{attempt_num} reddedildi: {record.error_message}",
                          {"attempt_number": attempt_num, "reason": record.error_message,
@@ -854,6 +932,7 @@ class Orchestrator:
                     rationale          = rationale,
                     feedback           = feedback,
                     n_cv_splits        = (cv_result.get("cv_scores_detail") or {}).get("n_splits"),
+                    llm_usage          = attempt_usage,
                 )
                 consecutive_fails = 0
                 stop_now = False
@@ -932,6 +1011,7 @@ class Orchestrator:
                     decision_source    = source,
                     rationale          = rationale,
                     feedback           = feedback,
+                    llm_usage          = attempt_usage,
                 )
                 consecutive_fails += 1
                 # Çalışma hatası iyileşme sayacını sıfırlamaz
@@ -1043,10 +1123,13 @@ class Orchestrator:
         return fn(ctx.profile_summary, ctx.task_type, tried, attempt_num)
 
     def _llm_source_label(self) -> str:
+        if isinstance(self.llm, RuleBasedStrategyClient):
+            return DECISION_SOURCE_RULE_BASED
         if isinstance(self.llm, StubLLMClient):
             return "deterministic_candidates"
-        if getattr(self.llm, "fallback_activated", False):
-            return "llm_fallback_stub"
+        # Deneme bazında: yalnızca bu öneri fallback'ten geldiyse böyle etiketlenir.
+        if getattr(self.llm, "last_call_used_fallback", False):
+            return "llm_fallback_rule_based"
         if getattr(self.llm, "is_real_provider", False):
             return "llm"
         return "custom_client"
@@ -1140,9 +1223,15 @@ class Orchestrator:
                 error_message="Geçerli strateji bulunamadı.",
             )
             result_status = "failed"
+        cache_hits   = int(getattr(self.llm, "session_cache_hits", 0) or 0)
+        token_totals = self._token_totals()
+        if token_totals is not None and "llm" in ctx.protocol:
+            ctx.protocol["llm"]["usage"] = {
+                "provider_calls": ctx.provider_call_count, "cache_hits": cache_hits, **token_totals,
+            }
         ctx.conn.execute(
-            "UPDATE analysis_runs SET termination_reason = ? WHERE id = ?",
-            (termination_reason, ctx.run_id),
+            "UPDATE analysis_runs SET termination_reason = ?, protocol_json = ? WHERE id = ?",
+            (termination_reason, json.dumps(ctx.protocol), ctx.run_id),
         )
         ctx.conn.commit()
 
@@ -1167,6 +1256,8 @@ class Orchestrator:
             dataset_id          = ctx.dataset_id,
             memory              = ctx.memory_summary,
             selection_rationale = rationale,
+            llm_cache_hits      = cache_hits,
+            llm_token_usage     = token_totals,
         )
 
     # ----------------------------------------------------------------
@@ -1218,6 +1309,17 @@ class Orchestrator:
 def validate_like(strategy: dict) -> bool:
     """Şema CHECK kısıtlarına uyan (DB'ye yazılabilir) strateji mi?"""
     return validate_strategy(strategy)
+
+
+def _sum_tokens(calls: list[dict]) -> dict:
+    """Token toplamları; sağlayıcının token bildirmediği çağrılar ayrıca sayılır."""
+    reported = [c for c in calls if c.get("prompt_tokens") is not None or c.get("completion_tokens") is not None]
+    return {
+        "prompt_tokens":            sum(c.get("prompt_tokens") or 0 for c in reported),
+        "completion_tokens":        sum(c.get("completion_tokens") or 0 for c in reported),
+        "calls_with_token_usage":   len(reported),
+        "calls_without_token_usage": len(calls) - len(reported),
+    }
 
 
 def _describe_pipeline(strategy: dict) -> list[str]:

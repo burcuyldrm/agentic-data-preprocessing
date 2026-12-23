@@ -7,6 +7,10 @@ from pathlib import Path
 import pandas as pd
 
 
+class DatasetLoadError(ValueError):
+    """Beklenen veri yükleme hatası; mesajı kullanıcıya gösterilebilir."""
+
+
 def load_dataset(file_path: str) -> pd.DataFrame:
     """
     CSV dosyasını okuyarak pandas DataFrame döndürür.
@@ -20,11 +24,18 @@ def load_dataset(file_path: str) -> pd.DataFrame:
         )
 
     if path.suffix.lower() != ".csv":
-        raise ValueError("Yalnızca CSV dosyaları destekleniyor.")
+        raise DatasetLoadError("Yalnızca CSV dosyaları destekleniyor.")
 
-    df = pd.read_csv(path)
+    try:
+        df = pd.read_csv(path)
+    except pd.errors.EmptyDataError as exc:
+        raise DatasetLoadError("Veri seti boş.") from exc
+    except (pd.errors.ParserError, UnicodeDecodeError) as exc:
+        raise DatasetLoadError(
+            "CSV dosyası okunamadı: biçim bozuk veya karakter kodlaması UTF-8 değil."
+        ) from exc
 
     if df.empty:
-        raise ValueError("Veri seti boş.")
+        raise DatasetLoadError("Veri seti boş.")
 
     return df

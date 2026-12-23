@@ -93,7 +93,10 @@ class AnalysisAgent:
         if y.empty:
             raise AnalysisError(f"Hedef sütun '{target}' tamamen boş.")
 
-        detected = detect_task_type(df, target)
+        try:
+            detected = detect_task_type(df, target)
+        except ValueError as exc:  # modülün kendi doğrulama mesajları
+            raise AnalysisError(str(exc)) from exc
         if requested in (None, "", "auto"):
             return detected, "detected"
         if requested not in ("classification", "regression"):
@@ -147,9 +150,15 @@ class AnalysisAgent:
             if df[target].nunique() < 2:
                 raise AnalysisError("Geçerli en az iki sınıf kalmadı.")
 
-        X_train, X_test, y_train, y_test = split_dataset(
-            df, target, task_type=task_type, random_state=random_seed,
-        )
+        try:
+            X_train, X_test, y_train, y_test = split_dataset(
+                df, target, task_type=task_type, random_state=random_seed,
+            )
+        except ValueError as exc:
+            logger.warning("Eğitim/test bölmesi yapılamadı: %s", exc)
+            raise AnalysisError(
+                "Veri seti eğitim/test olarak bölünemedi: satır veya sınıf başına örnek sayısı yetersiz."
+            ) from exc
 
         df_train = X_train.copy()
         df_train[target] = y_train.values

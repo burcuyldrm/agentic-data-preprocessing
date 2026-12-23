@@ -179,7 +179,8 @@ class EvaluationAgent:
                 "attempt": a.attempt_number,
                 "strategy": {f: a.strategy.get(f) for f in _STRATEGY_FIELDS},
                 "status": a.status,
-                "cv_primary_score": round(a.cv_primary_score, 6) if a.cv_primary_score is not None else None,
+                # Anlamlı basamağa göre yuvarlanır: küçük ölçekli RMSE farkları kaybolmamalı.
+                "cv_primary_score": float(f"{a.cv_primary_score:.10g}") if a.cv_primary_score is not None else None,
                 "metric": a.primary_metric,
                 "error": a.error_message,
             })
