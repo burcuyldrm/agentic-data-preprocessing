@@ -951,6 +951,42 @@ class TestGeminiLLMClientRetry:
             result = client.suggest_strategy(_PROFILE, "classification", set(), 1)
         assert result is not None
 
+    def test_real_sdk_errors_are_classified_by_code(self):
+        """Gerçek SDK hataları: 5xx/429 yinelenir, 400/404 yinelenmez; neden gerçek kodu taşır."""
+        from google.genai import errors as sdk_errors
+
+        cases = [
+            (sdk_errors.ServerError, 503, "UNAVAILABLE", 2, "server_error_503"),
+            (sdk_errors.ServerError, 500, "INTERNAL", 2, "server_error_500"),
+            (sdk_errors.ClientError, 429, "RESOURCE_EXHAUSTED", 2, "client_error_429"),
+            (sdk_errors.ClientError, 400, "INVALID_ARGUMENT", 1, "client_error_400"),
+            (sdk_errors.ClientError, 404, "NOT_FOUND", 1, "client_error_404"),
+        ]
+        for cls, code, status, expected_calls, reason in cases:
+            client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+            client._errors = sdk_errors
+            underlying.models.generate_content.side_effect = cls(
+                code, {"error": {"code": code, "status": status, "message": "x"}}
+            )
+            with patch("time.sleep"):
+                assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is None
+            assert underlying.models.generate_content.call_count == expected_calls, code
+            assert client.last_call_error_reason == reason
+
+    def test_retry_after_header_is_read_from_sdk_response(self):
+        from google.genai import errors as sdk_errors
+
+        client, _, underlying = self._make_retrying_client(side_effects=[], max_retries=1)
+        client._errors = sdk_errors
+        response = MagicMock(headers={"retry-after": "7"})
+        ok_msg   = MagicMock(); ok_msg.text = _VALID_STRATEGY_JSON
+        underlying.models.generate_content.side_effect = [
+            sdk_errors.ClientError(429, {"error": {"code": 429}}, response), ok_msg,
+        ]
+        with patch("time.sleep") as sleep:
+            assert client.suggest_strategy(_PROFILE, "classification", set(), 1) is not None
+        sleep.assert_called_once_with(7.0)
+
     def test_client_error_401_raises_config_error(self):
         client, mock_errors, mock_underlying = self._make_retrying_client(
             side_effects=[], max_retries=0

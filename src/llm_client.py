@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import random
 import sqlite3
 import threading
 import time
@@ -780,8 +781,10 @@ def _validate_strategy_json(raw: str) -> Optional[dict]:
 
 def _get_retry_after(exc: Exception) -> Optional[float]:
     """Hata nesnesinden Retry-After süresini (saniye) çıkar."""
-    for attr in ("retry_after", "headers"):
-        val = getattr(exc, attr, None)
+    candidates = [getattr(exc, attr, None) for attr in ("retry_after", "headers")]
+    # google-genai başlıkları hata nesnesinde değil, response üzerinde taşır.
+    candidates.append(getattr(getattr(exc, "response", None), "headers", None))
+    for val in candidates:
         if val is None:
             continue
         if isinstance(val, (int, float)):
@@ -1095,14 +1098,15 @@ class _ProviderLLMClient(LLMClient):
                     logger.error("LLM kimlik doğrulama hatası. API anahtarını kontrol edin.")
                     raise LLMConfigurationError("LLM API anahtarı geçersiz veya eksik.") from exc
                 if kind == "fatal":
-                    logger.error("LLM beklenmeyen hata: %s", type(exc).__name__)
+                    logger.error("LLM beklenmeyen hata: %s (%s)", type(exc).__name__, s.last_error_reason)
                     break
                 failures   += 1
                 retry_after = _get_retry_after(exc)
-                sleep_secs  = min(retry_after if retry_after else delay, 10.0)
+                # Yayılma (jitter) eşzamanlı işlerin aynı anda yeniden denemesini önler.
+                sleep_secs  = min(retry_after if retry_after else delay * random.uniform(1.0, 1.25), 30.0)
                 logger.warning(
-                    "LLM geçici hata (deneme %d/%d): %s.",
-                    failures, self._config.max_retries + 1, type(exc).__name__,
+                    "LLM geçici hata (deneme %d/%d): %s (%s).",
+                    failures, self._config.max_retries + 1, type(exc).__name__, s.last_error_reason,
                 )
                 if failures > self._config.max_retries:
                     break
@@ -1111,7 +1115,7 @@ class _ProviderLLMClient(LLMClient):
                     logger.info("Bütçe tükendi, retry backoff uygulanmıyor.")
                 else:
                     time.sleep(sleep_secs)
-                delay = min(delay * 2, 10.0)
+                delay = min(delay * 2, 30.0)
                 continue
 
             if result is not None:
@@ -1375,7 +1379,11 @@ class GeminiLLMClient(_ProviderLLMClient):
 
     def _error_kind(self, exc: Exception) -> str:
         if isinstance(exc, self._errors.ClientError):
-            return "auth" if self._error_code(exc) in (401, 403) else "transient"
+            code = self._error_code(exc)
+            if code in (401, 403):
+                return "auth"
+            # 400/402/404 gibi istek hataları yinelenince düzelmez; çağrı boşa harcanmaz.
+            return "transient" if code in (None, 408, 429) else "fatal"
         if isinstance(exc, self._errors.ServerError):
             return "transient"
         return "fatal"
@@ -1384,7 +1392,7 @@ class GeminiLLMClient(_ProviderLLMClient):
         if isinstance(exc, self._errors.ClientError):
             return f"client_error_{self._error_code(exc) or 429}"
         if isinstance(exc, self._errors.ServerError):
-            return "server_error_503"
+            return f"server_error_{self._error_code(exc) or 503}"
         return super()._error_reason(exc)
 
     def _call_api(self, system_prompt: str, user_prompt: str, purpose: str = "research") -> Optional[str]:
