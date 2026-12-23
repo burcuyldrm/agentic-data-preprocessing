@@ -19,6 +19,10 @@ class AttemptRecord:
     duration_seconds:   float
     status:             str            # 'success' | 'failed' | 'invalid'
     error_message:      Optional[str] = None
+    decision_source:    Optional[str] = None   # baseline | rule_based | memory | llm | deterministic_candidates ...
+    rationale:          Optional[str] = None
+    feedback:           Optional[dict] = None  # Evaluation Agent yapılandırılmış geri bildirimi
+    n_cv_splits:        Optional[int] = None
 
 
 @dataclass
@@ -37,3 +41,6 @@ class AnalysisResult:
     provider_calls:      int  = 0   # gerçek sağlayıcı HTTP isteği sayısı (AI-03)
     termination_reason:  str  = ""  # döngü neden durdu (AI-03)
     llm_fallback_used:   bool = False
+    dataset_id:          Optional[int] = None
+    memory:              Optional[dict] = None  # Mod D geri çağırma özeti (hit/miss)
+    selection_rationale: Optional[str] = None
