@@ -1,16 +1,16 @@
 # Makale Taslağı
 
-> Taslak, 24 Aralık 2026. Hedef dergi veya konferans seçilmedi, hakem değerlendirmesinden geçmedi. `[SONUÇ BEKLENİYOR: …]` işaretli yerler tahminle doldurulmamalıdır.
+> Taslak, 24 Aralık 2026. Hedef dergi veya konferans seçilmedi, hakem değerlendirmesinden geçmedi.
 
-## Ön İşleme Stratejisi Seçiminde Performans Geri Bildirimi ve Deneyim Belleği: Kural Tabanlı Bir Politikayla Ablasyon Çalışması
+## Ön İşleme Stratejisi Seçiminde Performans Geri Bildirimi ve Deneyim Belleği: Kural Tabanlı Bir Politika ve Bir LLM ile Ablasyon Çalışması
 
 **Burcu Yıldırım**
 
 ### Öz
 
-LLM tabanlı veri bilimi ajanlarında geri bildirim ve bellek sıkça birlikte kullanılır, bu yüzden her birinin katkısını ayırmak zordur. Bu çalışma iki mekanizmayı, model ve deneme bütçesi sabitken tablosal veri ön işlemesinde inceler. Dil modelinin değişkenliğini dışarıda bırakmak için öneriler kural tabanlı bir politikayla üretildi. Dört yöntem (sabit ön işleme, tek aşamalı seçim, geri bildirimli seçim, bellek destekli seçim) on açık veri setinde beş tohumla karşılaştırıldı (200 koşu).
+LLM tabanlı veri bilimi ajanlarında geri bildirim ve bellek sıkça birlikte kullanılır, bu yüzden her birinin katkısını ayırmak zordur. Bu çalışma iki mekanizmayı, model ve deneme bütçesi sabitken tablosal veri ön işlemesinde inceler. Dil modelinin değişkenliğini dışarıda bırakmak için birincil deneyde öneriler kural tabanlı bir politikayla üretildi; aynı düzen ardından gerçek bir LLM ile yinelendi. Dört yöntem (sabit ön işleme, tek aşamalı seçim, geri bildirimli seçim, bellek destekli seçim) on açık veri setinde beş tohumla karşılaştırıldı (kol başına 200 koşu).
 
-Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65 (%95 GA: −%0,03 … +%1,39) iyileşme verdi; fark düzeltme sonrasında anlamlı değildi (Holm p = 0,074). Bellek, başarıda %1'lik aşağı olmama sınırını sağladı, fakat deneme sayısını azaltmadı. İki hipotez de desteklenmedi; sonradan bulunan bir uygulama hatası düzeltilip deney yinelendiğinde de karar değişmedi. Keşifsel analiz, kazanç payının dar olduğunu ve rastgele aramanın politikaya yakın sonuç verdiğini gösterdi. Bulgular LLM ajanlarına genellenemez.
+Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65 (%95 GA: −%0,03 … +%1,39) iyileşme verdi; fark düzeltme sonrasında anlamlı değildi (Holm p = 0,074). Bellek, başarıda %1'lik aşağı olmama sınırını sağladı, fakat deneme sayısını azaltmadı. İki hipotez de desteklenmedi; sonradan bulunan bir uygulama hatası düzeltilip deney yinelendiğinde de karar değişmedi. Keşifsel analiz, kazanç payının dar olduğunu ve rastgele aramanın politikaya yakın sonuç verdiğini gösterdi. LLM kolunda da hipotezler desteklenmedi (sabit ön işlemeye göre +%0,05). Bulgular tek bir LLM ve tek bir istemle sınırlıdır.
 
 **Anahtar kelimeler:** AutoML, veri ön işleme, özdenetim, deneyim belleği, çok ajanlı sistemler
 
@@ -96,7 +96,9 @@ Aşağıdakiler v1 kayıtları üzerinde sonradan yapıldı, çoklu karşılaşt
 
 #### 4.4 Gerçek LLM kolu
 
-`[SONUÇ BEKLENİYOR: Gemini kolu — aynı düzenin gerçek LLM ile sonuçları]`
+Aynı düzen `gemini-3.5-flash-lite` ile yinelendi (200/200 koşu, 346 çağrı, 0,154 USD, yedek istemci kullanımı yok). C − A +%0,05 (%95 GA: −%0,99 … +%1,02), C − B −%0,02 (−%1,01 … +%0,88); ikisinde de Holm p = 0,63. D − C −%0,17 (−%0,30 … −%0,05) ile aşağı olmama sınırını sağladı. Toplam deneme C'de 3,72, D'de 3,56 (p = 0,31), en iyiye ulaşma 2,08 ve 1,92 (p = 0,38). **H1 ve H2 bu kolda da desteklenmedi.**
+
+Keşifsel olarak, LLM sabit ön işleme stratejisini 50 C koşusunun hiçbirinde önermedi ve 18 koşuda C'nin en iyi CV skoru A'nın altında kaldı ([yorum](deneyler/yorum_gemini.md)).
 
 ### 5. Tartışma
 
@@ -110,12 +112,12 @@ Bellek C'den farklı stratejiler denedi, fakat etkisinin yönü veri setine gör
 - **Kontrol eksikliği:** Aynı sayıda rastgele deneme yapan bir deney kolu yoktur; 4.3'teki rastgele arama yalnızca CV üzerinde bir benzetimdir. Geri bildirimin etkisi ek denemeden ayrılamaz.
 - **Güç:** On veri setiyle yalnızca büyük etkiler güvenle yakalanır; anlamsız sonuç etkinin yokluğunu göstermez.
 - **Kapsam:** Yalnızca iki doğrusal model ve tablosal veri kullanıldı. Bellek havuzunda hedef başına en fazla dört kaynak vardı.
-- **Genellenebilirlik:** 4.1–4.3'teki politika kural tabanlıdır; sonuçlar LLM ajanının başarısı olarak yorumlanamaz.
+- **Genellenebilirlik:** 4.1–4.3'teki politika kural tabanlıdır. LLM kolu tek model, tek istem ve 0 sıcaklıkla koştu; diğer LLM ajanlarına genellenemez.
 - **Süre:** Koşular paylaşılan makinede paralel yapıldı; süreler karşılaştırılamaz.
 
 ### 7. Sonuç
 
-Bu düzende geri bildirim küçük ve istatistiksel olarak desteklenmeyen bir iyileşme verdi, bellek ise deneme tasarrufu sağlamadı. Karar, bulunan uygulama hatası düzeltildiğinde de aynı kaldı. Öncelikli adım, yeni veri setleri üzerinde eşit bütçeli rastgele seçim kontrolüdür.
+Bu düzende geri bildirim küçük ve istatistiksel olarak desteklenmeyen bir iyileşme verdi, bellek ise deneme tasarrufu sağlamadı. Karar, bulunan uygulama hatası düzeltildiğinde ve öneriler gerçek bir LLM'den geldiğinde de aynı kaldı. Öncelikli adım, yeni veri setleri üzerinde eşit bütçeli rastgele seçim kontrolüdür.
 
 ### Veri ve kod
 

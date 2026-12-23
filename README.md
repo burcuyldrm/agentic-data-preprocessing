@@ -10,8 +10,8 @@ Sistem, bir analiz problemine uygun açık veri setini bulur (veya yüklenen CSV
 |---|---|
 | Uçtan uca akış (arama veya yükleme → analiz → rapor) | Çalışıyor; Docker üzerinde gerçek Laravel + FastAPI ile sınandı ([QA-02](docs/gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02)) |
 | A/B/C/D deneyi, `rule_based` kolu (**LLM değildir**) | 200/200 koşu tamamlandı; **H1 ve H2 desteklenmedi** ([sonuçlar](docs/deneyler/sonuclar.md)). Hata düzeltmesinden sonraki [v2 koşusu](docs/deneyler/sonuclar_rule_based_v2.md) kararı değiştirmedi |
-| Gerçek LLM (Gemini) | Veri seti arama ve strateji üretimi doğrulandı. A/B/C/D deney kolu: `[SONUÇ BEKLENİYOR: Gemini kolu]` |
-| Yük testi (NFR-03) | [Nihai ölçüm bekleniyor](docs/yuk-testi-sonuclari.md) |
+| Gerçek LLM (Gemini) | 200/200 koşu, 373 çağrı, yaklaşık 0,17 USD; **H1 ve H2 bu kolda da desteklenmedi** ([sonuçlar](docs/deneyler/sonuclar_gemini.md), [yorum](docs/deneyler/yorum_gemini.md)) |
+| Yük testi (NFR-03) | 50.000 satır 18,5 sn; 20 kullanıcıda 5.611 istek, 0 hata, p95 370 ms ([ölçüm](docs/yuk-testi-sonuclari.md)) |
 | CI (GitHub Actions) | Backend, frontend ve Docker işleri geçti |
 | Demo videosu, final sunumu, internette canlı ortam | Yok |
 
@@ -121,7 +121,7 @@ php artisan test
 vendor/bin/pint --test
 ```
 
-Son durum: backend `[SON TEST KOŞUSU BEKLENİYOR]`, frontend `[SON TEST KOŞUSU BEKLENİYOR]`. Deney testleri `requirements-experiments.txt` olmadan başarısız olur; yalnızca uygulama testleri için `--ignore=tests/unit/experiments` ekleyin.
+Son durum: backend 1189, frontend 85 test geçti, başarısız yok (24 Aralık 2026). Deney testleri `requirements-experiments.txt` olmadan başarısız olur; yalnızca uygulama testleri için `--ignore=tests/unit/experiments` ekleyin.
 
 | Konum | İçerik |
 |---|---|

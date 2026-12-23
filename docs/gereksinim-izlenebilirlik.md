@@ -9,7 +9,7 @@
 | Karşılanmadı | Yapılmadı |
 | Doğrulanamadı | Ölçüm veya test sonucu bekleniyor |
 
-Test yolları `tests/` köküne göredir. Son toplu koşu: backend `[SON TEST KOŞUSU BEKLENİYOR]`, frontend `[SON TEST KOŞUSU BEKLENİYOR]`. Gerçek ağa bağlanan `network` işaretli testler bu koşuya dahil değildir.
+Test yolları `tests/` köküne göredir. Son toplu koşu: backend 1189, frontend 85 test geçti, başarısız yok (24 Aralık 2026). Gerçek ağa bağlanan `network` işaretli 5 test ayrıca koşuldu ve geçti.
 
 ## İşlevsel gereksinimler
 
@@ -31,8 +31,8 @@ Test yolları `tests/` köküne göredir. Son toplu koşu: backend `[SON TEST KO
 |---|---|---|---|
 | NFR-01 | Kontrollü hata, sistemin çökmemesi | Karşılandı | `src/api/errors.py`; `integration/api/test_security_hardening.py`: `test_error_format_is_consistent` (159), `test_unhandled_exception_returns_safe_500_and_logs` (178), `test_invalid_csv_returns_422` (200); `unit/llm/test_llm_fallback_cache.py`: `test_unresponsive_provider_falls_back_and_receives_feedback` (105). Gerçek Gemini 503 hatası yedek kapalıyken kontrollü sonlandı; pilotta yeniden denemeyle aşıldı. Sağlayıcı hataları gerçek koduna göre sınıflandırılır |
 | NFR-02 | Aynı girdi ve tohumla aynı sonuç | Karşılandı | `integration/orchestration/test_reproducibility.py`: `test_same_seed_is_bitwise_identical` (33), `test_all_modes_share_the_same_split` (62). v1 ve v2 ızgaralarında 100 A/B koşusu birebir aynı. Deterministik istemciler için geçerlidir; gerçek LLM ile sınanmadı |
-| NFR-03 | 50 bin satırda ≤10 dk; 20 eşzamanlı kullanıcı | Doğrulanamadı (sonuç bekleniyor) | Betikler hazır: `load/full_cycle.py`, `load/locustfile.py`. [Yalnızca ön denemeler var](yuk-testi-sonuclari.md). Destekleyici veri: `adult` (48.842 satır) dahil deneydeki en uzun koşu v1'de 173,6 sn, v2'de 294,7 sn; bu, planlanan ölçümün yerine geçmez |
-| NFR-04 | Parola ve gizli bilgi güvenliği | Karşılandı | `src/auth.py:27`; `test_auth.py`: `test_password_hash_not_plaintext` (272); `test_security_hardening.py`: `test_production_refuses_weak_secret` (218), `test_env_example_lists_every_variable_without_secrets` (230). [Bandit yüksek 0; pip-audit, composer audit ve npm audit temiz](guvenlik-test-sonuclari.md) |
+| NFR-03 | 50 bin satırda ≤10 dk; 20 eşzamanlı kullanıcı | Karşılandı | [Ölçüm](yuk-testi-sonuclari.md): 50.000 satır Docker'da 18,5 sn (`load/full_cycle.py`). 20 kullanıcı, 5 dakika: 5.611 istek, 0 hata, p95 370 ms (`load/locustfile.py`). Süreler LLM gecikmesini içermez |
+| NFR-04 | Parola ve gizli bilgi güvenliği | Karşılandı | `src/auth.py:27`; `test_auth.py`: `test_password_hash_not_plaintext` (272); `test_security_hardening.py`: `test_production_refuses_weak_secret` (218), `test_env_example_lists_every_variable_without_secrets` (230). [Bandit yüksek 0; uygulama bağımlılıklarında bilinen açık yok](guvenlik-test-sonuclari.md) |
 | NFR-05 | Docker ile tek komut kurulum | Karşılandı | `docker-compose.yml`; [temiz kurulum kaydı](docker-kurulum.md#doğrulama-kaydı): boş volume, tek komut, 2 dakika 37 saniye. CI'daki Docker işi de geçti |
 
 ## İş paketleri
@@ -46,9 +46,9 @@ Test yolları `tests/` köküne göredir. Son toplu koşu: backend `[SON TEST KO
 | İP5 | Backend, veritabanı, kimlik doğrulama, API belgesi, indirme | Karşılandı | FR-01, FR-03, [API](api.md) |
 | İP6 | Arayüz entegrasyonu, C yöntemi | Karşılandı | FR-07; gerçek arayüz–API testleri geçti ([QA-02](#uçtan-uca-testler-qa-02)) |
 | İP7 | D yöntemi, AI servis entegrasyonu, hata yönetimi | Karşılandı | FR-08, NFR-01. Arama ve strateji üretimi gerçek Gemini ile doğrulandı; 503 hatası yeniden denemeyle yönetiliyor. D'nin beklenen verimliliği sağlamaması ayrı bir sonuçtur (H2) |
-| İP8 | MVP, A–D deneyleri, sonuç tabloları | Kısmen karşılandı | `rule_based` kolu: [v1](deneyler/sonuclar.md) 200/200, [v2](deneyler/sonuclar_rule_based_v2.md) 200/200, [tanı](deneyler/tani_h1_h2.md). `[SONUÇ BEKLENİYOR: Gemini kolu]` |
+| İP8 | MVP, A–D deneyleri, sonuç tabloları | Karşılandı | `rule_based` kolu: [v1](deneyler/sonuclar.md) 200/200, [v2](deneyler/sonuclar_rule_based_v2.md) 200/200, [tanı](deneyler/tani_h1_h2.md). [Gemini kolu](deneyler/sonuclar_gemini.md) 200/200 |
 | İP9 | Docker ile canlı ortam, loglama | Kısmen karşılandı | Docker kurulumu ve loglama var (NFR-05). İnternete açık canlı ortam **yok** |
-| İP10 | Stres, birim/entegrasyon, AI uç durum, güvenlik testleri | Kısmen karşılandı | Birim, entegrasyon, uçtan uca, AI uç durum (`unit/llm/`) ve güvenlik testleri var. Stres testi (NFR-03): Doğrulanamadı (sonuç bekleniyor) |
+| İP10 | Stres, birim/entegrasyon, AI uç durum, güvenlik testleri | Karşılandı | Birim, entegrasyon, uçtan uca, AI uç durum (`unit/llm/`), güvenlik ve [yük testleri](yuk-testi-sonuclari.md) |
 | İP11 | Final rapor, kılavuz, demo videosu, sunum, makale | Kısmen karşılandı | [Rapor taslağı](final-rapor-taslagi.md), [kılavuz](kullanici-kilavuzu.md), [demo planı](demo-senaryosu.md), [makale taslağı](makale-taslagi.md). Demo videosu ve sunum **yok** |
 
 ## Uçtan uca testler (QA-02)
@@ -63,13 +63,14 @@ Docker'da, son kodla (`eacd2b2`), gerçek Laravel ve FastAPI ile yapıldı. Beti
 | Gerçek veri setiyle arama ve analiz | 20/20 |
 | İş kuyruğu | 17/17 |
 | XSS | 11/11 |
+| Reddedilen deneme, sahte sağlayıcıyla (`1df9b36`) | 20/20 |
+| Backend kesintisi ve yeniden başlatma (`1df9b36`) | 6/6 |
 | İstek sınırı | 5/5 |
 | Ortak sınır (kullanıcılar birbirini kilitlemez) | 2/2 |
 
 **Sınırlar:**
 
 - Kuyruk ve arama senaryoları ilk denemede, makine aşırı yüklüyken **zaman aşımına uğradı**. Yük azalınca yinelendi ve geçti.
-- "Reddedilen deneme" ve backend kesintisi senaryoları yalnızca **önceki kodda** koşuldu; son kodda yinelenmedi.
 - Yalnızca Chromium sınandı; Firefox ve Safari denenmedi.
 - Testlerin bulduğu 2 yüksek, 3 orta ve 7 düşük öncelikli sorun düzeltildi.
 
@@ -83,6 +84,7 @@ Kaynak: birincil [deney sonuçları](deneyler/sonuclar.md) (v1), `rule_based` ko
 |---|---|---|
 | Koşuların en az %95'i başarılı | 200/200 | Karşılandı |
 | Veri setlerinin en az yarısında C, A'dan ≥%2 iyi | 2/10 | **Karşılanmadı** |
-| ≤5 deneme, ≤10 dk, ≤15 LLM çağrısı | En çok 5 deneme, 173,6 sn (v2: 294,7 sn), 0 çağrı | Deneme ve süre karşılandı; bu kolda çağrı yapılmadı. `[SONUÇ BEKLENİYOR: Gemini kolu]` |
+| ≤5 deneme, ≤10 dk, ≤15 LLM çağrısı | En çok 5 deneme, 173,6 sn (v2: 294,7 sn), 0 çağrı | Karşılandı. Gemini kolunda en çok 5 deneme, 66,0 sn, 7 çağrı |
 | H1 | v1 ve v2: C − A +%0,65, C − B +%0,57; Holm p = 0,074 | **Desteklenmedi** |
 | H2 | Başarı korundu, deneme sayısı azalmadı. Toplam deneme C / D: v1 3,78 / 3,86; v2 3,78 / 3,80 | **Desteklenmedi** |
+| Gemini kolunda H1 ve H2 | C − A +%0,05, C − B −%0,02 (Holm p = 0,63); toplam deneme C / D 3,72 / 3,56 | **Desteklenmedi** ([yorum](deneyler/yorum_gemini.md)) |

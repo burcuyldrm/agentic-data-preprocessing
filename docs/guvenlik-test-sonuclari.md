@@ -6,7 +6,7 @@
 
 ## 1. Statik analiz — Bandit 1.9.4
 
-Komut: `bandit -r src scripts`. Son kod, 11.187 satır:
+Komut: `bandit -r src scripts`. Son kod, 11.200 satır:
 
 | Önem | Bulgu |
 |---|---|
@@ -24,7 +24,7 @@ Hiçbir bulgu `#nosec` ile gizlenmemiştir.
 | B608 | `src/datasets/access.py:78`; `src/experience_memory/retrieval.py:281` | Orta | Yanlış pozitif. Yalnızca modül sabitleri eklenir. |
 | B608 | `src/workflow/events.py:81, 102` | Orta | Yanlış pozitif. Sütun adları kodda yazılı anahtar sözcüklerdir; istekten gelmez. |
 | B105 | `src/core/config.py:16` | Düşük | Gerçek sır değil, "ayarlanmadı" işaretidir. Üretimde bu değerle uygulama başlamaz (bölüm 3). |
-| B311 | `src/llm_client.py:1108` | Düşük | Kabul edildi. Rastgelelik yalnızca yeniden deneme beklemesini yaymak içindir, güvenlik amacı yoktur. |
+| B311 | `src/llm_client.py:806` | Düşük | Kabul edildi. Rastgelelik yalnızca yeniden deneme beklemesini yaymak içindir, güvenlik amacı yoktur. |
 | B110 | `src/orchestration/runner.py:1287, 1291`; `src/workflow/events.py:37, 109` | Düşük | Kabul edildi. Bağlantı kapatma, hata durumunu kaydetme ve olay verisini dönüştürme yollarıdır; ikincil hata asıl işlemi kesmesin diye yutulur. |
 
 ## 2. Bağımlılık taraması
@@ -32,8 +32,11 @@ Hiçbir bulgu `#nosec` ile gizlenmemiştir.
 | Araç | Önce | Şimdi |
 |---|---|---|
 | `pip-audit -r requirements.txt` (2.10.1) | 4 pakette bulgu | **Bilinen açık yok** |
+| `pip-audit -r requirements-experiments.txt` | — | **1 bulgu:** pillow 13.0.0, CVE-2026-137940 (aşağıda) |
 | `composer audit` | 9 pakette 36 uyarı | **0** |
 | `npm audit` | — | **0** |
+
+**Kalan bulgu:** pillow yalnızca deney ortamında (matplotlib ile) kurulur, backend imajında yoktur. Açık, hazırlanmış bir TIFF üzerinde `ImageMath` bölmesi yapan uygulamayı çökertir; projede `ImageMath` kullanılmaz. 24 Aralık 2026'da düzeltilmiş sürüm yoktu; çıktığında yükseltilmelidir.
 
 Yükseltilen Python paketleri:
 
@@ -47,7 +50,7 @@ Yükseltilen Python paketleri:
 
 PHP tarafında Laravel, Guzzle, Symfony ve CommonMark dahil paketler yükseltildi (`frontend/composer.lock`). `composer.json` PHP kısıtı `^8.4.1` oldu.
 
-Yükseltilmiş sürümlerle son test koşusu: backend `[SON TEST KOŞUSU BEKLENİYOR]`, frontend `[SON TEST KOŞUSU BEKLENİYOR]`.
+Yükseltilmiş sürümlerle son test koşusu: backend 1189, frontend 85 test geçti, başarısız yok (24 Aralık 2026).
 
 ## 3. Uygulanan denetimler
 

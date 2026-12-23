@@ -5,13 +5,11 @@
 **Geliştirici:** Burcu Yıldırım
 **Taslak tarihi:** 24 Aralık 2026
 
-> `[SONUÇ BEKLENİYOR: …]` ve `[SON TEST KOŞUSU BEKLENİYOR]` işaretli yerler henüz kesinleşmemiştir ve tahminle doldurulmamalıdır.
-
 ## Özet
 
-Ön işleme yöntemlerinin başarısı veri setine göre değişir. Bu projede, veri setini bulan, profilleyen ve ön işleme stratejisini çapraz doğrulama geri bildirimiyle seçen çok ajanlı bir sistem geliştirildi. İki mekanizma sınandı: performans geri bildirimi ve deneyim belleği. On açık veri seti, beş tohum ve dört yöntemle 200 koşu yapıldı; hepsi tamamlandı. Deneyde strateji önerileri LLM'den değil, kural tabanlı bir politikadan geldi.
+Ön işleme yöntemlerinin başarısı veri setine göre değişir. Bu projede, veri setini bulan, profilleyen ve ön işleme stratejisini çapraz doğrulama geri bildirimiyle seçen çok ajanlı bir sistem geliştirildi. İki mekanizma sınandı: performans geri bildirimi ve deneyim belleği. On açık veri seti, beş tohum ve dört yöntemle 200 koşu yapıldı; hepsi tamamlandı. Birincil deneyde strateji önerileri kural tabanlı bir politikadan geldi; deney ayrıca gerçek bir LLM ile yinelendi.
 
-Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65, tek aşamalı seçime göre %0,57 iyileşme sağladı. Bu fark önceden yazılan karar kuralını karşılamadı (iki karşılaştırmada da Holm düzeltmeli p = 0,074), **H1 desteklenmedi**. Bellek başarıyı düşürmedi, ancak deneme sayısını da azaltmadı, **H2 desteklenmedi**. Sonuçlar görüldükten sonra bulunan bir uygulama hatası düzeltilip 200 koşu yinelendiğinde kararlar değişmedi. Gerçek LLM ile strateji üretimi doğrulandı; LLM'li deney kolunun sonucu bekleniyor.
+Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65, tek aşamalı seçime göre %0,57 iyileşme sağladı. Bu fark önceden yazılan karar kuralını karşılamadı (iki karşılaştırmada da Holm düzeltmeli p = 0,074), **H1 desteklenmedi**. Bellek başarıyı düşürmedi, ancak deneme sayısını da azaltmadı, **H2 desteklenmedi**. Sonuçlar görüldükten sonra bulunan bir uygulama hatası düzeltilip 200 koşu yinelendiğinde kararlar değişmedi. Gerçek LLM (Gemini) ile yapılan 200 koşuda da iki hipotez desteklenmedi: sabit ön işlemeye göre ortalama kazanç yalnızca %0,05 oldu.
 
 ## 1. Giriş
 
@@ -155,23 +153,37 @@ Bu analiz sonuçlar görüldükten sonra v1 kayıtları üzerinde yapıldı ve k
 
 Araştırma ve strateji üretiminin gerçek LLM ile **çalıştığı** doğrulandı. Bu, LLM'in daha iyi strateji seçtiğini göstermez; pilot sonuç sayılmaz.
 
-`[SONUÇ BEKLENİYOR: Gemini deney kolu — A/B/C/D karşılaştırması ve maliyet]`
+**Gerçek LLM deney kolu:** Aynı veri setleri, tohumlar, bölmeler ve ölçütlerle 200 koşu `gemini-3.5-flash-lite` ile yapıldı. Hepsi tamamlandı, yedek istemci hiç kullanılmadı.
+
+| Ölçüt | Sonuç |
+|---|---|
+| C − A | +%0,05 (%95 GA −%0,99 … +%1,02; Holm p = 0,63) |
+| C − B | −%0,02 (%95 GA −%1,01 … +%0,88; Holm p = 0,63) |
+| D − C | −%0,17 (%95 GA −%0,30 … −%0,05); %1'lik aşağı olmama sınırı sağlandı |
+| Toplam deneme, C / D | 3,72 / 3,56 (p = 0,31) |
+| En iyiye ulaşma, C / D | 2,08 / 1,92 (p = 0,38) |
+| ≥%2 iyileşen veri seti | 2/10 |
+| Koşu başına en çok | 5 deneme, 66,0 sn, 7 çağrı |
+| Çağrı ve maliyet | Izgara 346 çağrı, 0,154 USD; geliştirme ve pilot dahil 373 çağrı, yaklaşık 0,17 USD |
+| H1 ve H2 | **Desteklenmedi** |
+
+Keşifsel gözlem: LLM, sabit ön işleme stratejisini (A) 50 C koşusunun hiçbirinde önermedi; çoğunlukla aykırı değer kırpma önerdi. 18 koşuda C'nin en iyi CV skoru A'nın altında kaldı. Ayrıntı: [yorum](deneyler/yorum_gemini.md), [tablolar](deneyler/sonuclar_gemini.md).
 
 ### 5.7 Yazılım testleri
 
 | Test | Sonuç |
 |---|---|
-| Backend | `[SON TEST KOŞUSU BEKLENİYOR]` |
-| Frontend | `[SON TEST KOŞUSU BEKLENİYOR]` |
+| Backend | 1189 test geçti; gerçek ağa bağlanan 5 test ayrıca geçti |
+| Frontend | 85 test ve Pint geçti |
 | CI (GitHub Actions) | Backend, frontend ve Docker işleri geçti |
 | Bandit | Yüksek 0, orta 11, düşük 6 ([değerlendirme](guvenlik-test-sonuclari.md)) |
-| pip-audit, composer audit, npm audit | Bilinen açık yok |
+| pip-audit, composer audit, npm audit | Uygulama bağımlılıklarında bilinen açık yok; deney ortamında 1 bulgu (pillow, düzeltilmiş sürümü yok) |
 | Docker temiz kurulum | Başarılı, boş volume ile 2 dakika 37 saniye ([kayıt](docker-kurulum.md#doğrulama-kaydı)) |
-| 50.000 satırda tam döngü | `[SONUÇ BEKLENİYOR: NFR-03 süre ölçümü]` |
-| 20 eşzamanlı kullanıcı | `[SONUÇ BEKLENİYOR: NFR-03 Locust ölçümü]` |
-| Arayüz–API uçtan uca (QA-02) | Yolculuk 90/90, canlı API 45/45, izolasyon 28/28, XSS 11/11, kuyruk 17/17, arama 20/20, istek sınırı 5/5, ortak sınır 2/2 |
+| 50.000 satırda tam döngü | 11,8 sn (macOS), 18,5 sn (Docker); sınır 600 sn ([ölçüm](yuk-testi-sonuclari.md)) |
+| 20 eşzamanlı kullanıcı | 5 dakikada 5.611 istek, 0 hata; ortalama 148 ms, p95 370 ms |
+| Arayüz–API uçtan uca (QA-02) | Yolculuk 90/90, canlı API 45/45, izolasyon 28/28, XSS 11/11, kuyruk 17/17, arama 20/20, istek sınırı 5/5, ortak sınır 2/2, reddedilen deneme 20/20, backend kesintisi 6/6 |
 
-Kuyruk ve arama senaryoları ilk denemede, makine aşırı yüklüyken zaman aşımına uğradı; yük azalınca geçti. Reddedilen deneme ve backend kesintisi senaryoları yalnızca önceki kodda koşuldu. Yalnızca Chromium sınandı. Ayrıntı: [QA-02](gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02).
+Kuyruk ve arama senaryoları ilk denemede, makine aşırı yüklüyken zaman aşımına uğradı; yük azalınca geçti. Yalnızca Chromium sınandı. Ayrıntı: [QA-02](gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02).
 
 ## 6. Tartışma
 
@@ -179,11 +191,13 @@ Kural tabanlı politika, basit doğrusal modellerde sabit ön işlemeye göre s�
 
 Bellek etkisiz değildi, ama etkisinin yönü tutarsızdı: `abalone` setinde en iyiye daha erken ulaştırdı, `vehicle` ve `auto_mpg` setlerinde geciktirdi. Bellekten gelen kötü öneriler erken durdurma hakkını da tüketti. Uygulama hatası bu sonucun nedeni değildir; düzeltmeden sonra da tablo aynı kaldı.
 
+Gerçek LLM basit kurallardan daha iyi strateji seçmedi. Başlangıçta sade stratejiyi denemediği için bazı setlerde (`adult`, `student_performance`) sabit ön işlemenin gerisinde kaldı. Bellek LLM çağrılarını azalttı (210'dan 136'ya), ancak test başarısı da ortalamada biraz düştü.
+
 Anlamsız sonuç, etkinin olmadığını da göstermez: on veri setiyle yalnızca büyük etkiler güvenle yakalanabilir.
 
 ## 7. Sınırlılıklar
 
-- 5.1–5.5 bulguları LLM ajanına genellenemez; politika kural tabanlıdır.
+- 5.1–5.5 bulguları kural tabanlı politikaya aittir. LLM kolu tek model ve tek istemle koştu; diğer LLM'lere genellenemez.
 - Deneyde rastgele strateji seçen bir kontrol kolu yoktur; tanıdaki rastgele arama yalnızca CV tablosu üzerinde, sonradan yapılmış bir benzetimdir. Geri bildirimin katkısı, fazladan deneme yapmanın katkısından ayrılamaz.
 - C, A ve B'den fazla deneme yapar; H1 eşit bütçeli bir karşılaştırma değildir.
 - On veri seti azdır ve rastgele seçilmemiştir.
@@ -195,7 +209,7 @@ Anlamsız sonuç, etkinin olmadığını da göstermez: on veri setiyle yalnızc
 
 ## 8. Sonuç ve gelecek çalışma
 
-Çalışan, izlenebilir bir sistem ve tekrarlanabilir bir deney altyapısı ortaya çıktı. İki hipotez de bu koşullarda desteklenmedi. Sonraki adımlar, yeni veri setleri ve yeni bir protokolle: aynı bütçeli rastgele seçim kontrolü, stratejilerin geçmiş performansını da kullanan bir benzerlik ölçüsü, bellek denemelerinin erken durdurma sayacından ayrılması ve doğrusal olmayan modeller.
+Çalışan, izlenebilir bir sistem ve tekrarlanabilir bir deney altyapısı ortaya çıktı. İki hipotez de ne kural tabanlı politikayla ne de gerçek LLM ile desteklendi. Sonraki adımlar, yeni veri setleri ve yeni bir protokolle: döngünün sabit ön işleme stratejisini her zaman ilk aday olarak denemesi, aynı bütçeli rastgele seçim kontrolü, stratejilerin geçmiş performansını da kullanan bir benzerlik ölçüsü, bellek denemelerinin erken durdurma sayacından ayrılması ve doğrusal olmayan modeller.
 
 ## Kaynaklar
 
