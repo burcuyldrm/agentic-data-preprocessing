@@ -9,37 +9,37 @@ class DashboardController extends Controller
 {
     public function __construct(protected ApiClient $api) {}
 
+    /**
+     * Dashboard built only from real backend aggregates (no placeholder numbers).
+     */
     public function index(): View
     {
         $runs = [];
-        $memoryStats = ['total_entries' => 0, 'unique_profiles' => 0, 'classification' => 0, 'regression' => 0];
+        $jobs = [];
         $datasets = [];
+        $stats = null;
+        $memoryStats = null;
+        $system = null;
         $apiError = null;
 
         try {
-            $runs = $this->api->getRuns(['limit' => 10]);
-        } catch (\Throwable $e) {
-            $apiError = 'Backend bağlantısı kurulamadı.';
-        }
-
-        try {
-            $memoryStats = $this->api->getMemoryStats();
+            $stats = $this->api->getRunStats();
+            $runs = $this->api->getRuns(['limit' => 8]);
         } catch (\Throwable) {
+            $apiError = 'Backend servisine ulaşılamadı. FastAPI sunucusunun çalıştığını kontrol edin.';
         }
 
-        try {
-            $datasets = $this->api->getDatasets(['limit' => 5]);
-        } catch (\Throwable) {
+        if (! $apiError) {
+            try {
+                $jobs = $this->api->getJobs(['limit' => 5]);
+                $memoryStats = $this->api->getExperienceStats();
+                $datasets = $this->api->getDatasets(['limit' => 100]);
+                $system = $this->api->getSystemStatus();
+            } catch (\Throwable) {
+                // Partial data is acceptable; each panel shows its own empty state.
+            }
         }
 
-        $stats = [
-            'total' => count($runs),
-            'completed' => count(array_filter($runs, fn ($r) => $r['status'] === 'completed')),
-            'running' => count(array_filter($runs, fn ($r) => $r['status'] === 'running')),
-            'failed' => count(array_filter($runs, fn ($r) => $r['status'] === 'failed')),
-            'datasets' => count($datasets),
-        ];
-
-        return view('dashboard', compact('runs', 'memoryStats', 'datasets', 'stats', 'apiError'));
+        return view('dashboard', compact('runs', 'jobs', 'datasets', 'stats', 'memoryStats', 'system', 'apiError'));
     }
 }

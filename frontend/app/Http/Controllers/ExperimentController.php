@@ -3,31 +3,30 @@
 namespace App\Http\Controllers;
 
 use App\Services\ApiClient;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class ExperimentController extends Controller
 {
     public function __construct(protected ApiClient $api) {}
 
-    public function index(): View
+    /**
+     * A/B/C/D comparison grouped by (dataset, target, seed). Missing modes stay empty.
+     */
+    public function index(Request $request): View
     {
-        $runs = [];
+        $groups = [];
+        $datasets = [];
         $error = null;
+        $datasetId = ctype_digit((string) $request->query('dataset_id', '')) ? (int) $request->query('dataset_id') : null;
 
         try {
-            $runs = $this->api->getRuns(['limit' => 100]);
+            $groups = $this->api->compareRuns(array_filter(['dataset_id' => $datasetId]));
+            $datasets = $this->api->getDatasets(['limit' => 100]);
         } catch (\Throwable) {
-            $error = 'Analiz sonuçları alınamadı.';
+            $error = 'Deney sonuçları alınamadı. Backend servisi çalışıyor mu?';
         }
 
-        $byMode = ['A' => [], 'B' => [], 'C' => [], 'D' => []];
-        foreach ($runs as $run) {
-            $mode = $run['experiment_mode'] ?? 'C';
-            if (isset($byMode[$mode])) {
-                $byMode[$mode][] = $run;
-            }
-        }
-
-        return view('experiments.index', compact('runs', 'byMode', 'error'));
+        return view('experiments.index', compact('groups', 'datasets', 'datasetId', 'error'));
     }
 }

@@ -1,16 +1,18 @@
 @extends('layouts.app')
 
 @section('title', 'Analiz Raporu — ADI')
-@section('page-title', 'Otonom Veri Analizi ve Ön İşleme Sonuç Raporu')
-@section('page-subtitle', isset($run['file_name']) ? $run['file_name'] : 'Run #' . $runId)
+@section('page-title', 'Analiz Raporu')
+@section('page-subtitle', ($run['dataset_name'] ?? 'Analiz').' · #'.$runId)
 
 @section('header-actions')
-<a href="{{ route('analysis.history') }}" class="btn-secondary">
-    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
-    </svg>
-    Geçmişe Dön
-</a>
+@if(!empty($run))
+<a href="{{ route('api.runs.export', ['runId' => $runId]) }}" class="btn-secondary">JSON indir</a>
+<a href="{{ route('api.runs.export', ['runId' => $runId, 'format' => 'csv']) }}" class="btn-secondary">CSV (denemeler)</a>
+@if(!empty($run['job_id']))
+<a href="{{ route('analysis.workspace', $run['job_id']) }}" class="btn-secondary">Ajan akışı</a>
+@endif
+@endif
+<a href="{{ route('analysis.history') }}" class="btn-secondary">Geçmiş</a>
 @endsection
 
 @section('content')
@@ -20,482 +22,313 @@
 @endif
 
 @if(!empty($run))
+@php
+    $task = $run['task_type'] ?? null;
+    $isClf = $task === 'classification';
+    $primaryName = $isClf ? 'Macro F1' : 'RMSE';
+    $secondaryName = $isClf ? 'Balanced accuracy' : 'MAE';
+    $report = $run['report'] ?? null;
+    $testDetail = $report['final_test_metrics_detail'] ?? [];
+    $best = $report['best_strategy'] ?? null;
+    $attemptsList = $run['attempts'] ?? [];
+    $bestAttempt = collect($attemptsList)->firstWhere('strategy_id', $report['best_strategy_id'] ?? -1);
+    $memory = $run['memory_retrieval'] ?? null;
+    $research = $run['research'] ?? null;
+    $profile = $run['extended_profile'] ?? null;
+    $protocol = $run['protocol'] ?? null;
+    $cm = $testDetail['confusion_matrix'] ?? null;
+    $cmMatrix = is_array($cm) && isset($cm['matrix']) ? $cm['matrix'] : (is_array($cm) ? $cm : null);
+    $cmLabels = is_array($cm) && isset($cm['labels']) ? $cm['labels'] : [];
+    $prep = $profile['preparation'] ?? [];
+    $nSplits = $bestAttempt['cv_scores_detail']['n_splits'] ?? $protocol['requested_cv_splits'] ?? 'K';
+    $fmt = fn ($v, $d = 4) => $v === null ? '—' : number_format((float) $v, $d);
+    $modeLabels = ['A' => 'Mod A — Sabit temel', 'B' => 'Mod B — Kural tabanlı', 'C' => 'Mod C — LLM + geri bildirim', 'D' => 'Mod D — LLM + bellek'];
+@endphp
 
-{{-- TOP: Big score card + summary --}}
-<div class="grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
-
-    {{-- BIG SCORE --}}
-    <div class="card p-5 bg-gradient-to-br from-violet-600 to-violet-700 text-white">
-        @php $bestScore = $run['best_cv_score'] ?? null; @endphp
-        <div class="text-xs font-semibold uppercase tracking-widest text-violet-200 mb-2">En İyi CV Skoru</div>
-        <div class="text-4xl font-bold text-white mb-1">
-            {{ $bestScore ? number_format($bestScore, 3) : '—' }}
-        </div>
-        <div class="text-violet-200 text-xs">F1/AUC</div>
-        @if($bestScore && $bestScore >= 0.8)
-        <div class="mt-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/20 text-green-200 text-xs font-semibold">
-            Mükemmel Performans
-        </div>
-        @elseif($bestScore && $bestScore >= 0.7)
-        <div class="mt-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-200 text-xs font-semibold">
-            İyi Performans
-        </div>
-        @endif
-    </div>
-
-    {{-- Experiment mode --}}
-    <div class="metric-card">
-        <div class="flex items-center justify-between mb-3">
-            <div class="w-9 h-9 rounded-lg flex items-center justify-center
-                {{ ($run['experiment_mode']??'') === 'A' ? 'bg-slate-100' :
-                   (($run['experiment_mode']??'') === 'B' ? 'bg-violet-100' :
-                   (($run['experiment_mode']??'') === 'C' ? 'bg-purple-100' : 'bg-green-100')) }}">
-                <span class="font-bold text-sm
-                    {{ ($run['experiment_mode']??'') === 'A' ? 'text-slate-700' :
-                       (($run['experiment_mode']??'') === 'B' ? 'text-violet-700' :
-                       (($run['experiment_mode']??'') === 'C' ? 'text-purple-700' : 'text-green-700')) }}">
-                    {{ $run['experiment_mode'] ?? '—' }}
-                </span>
-            </div>
-        </div>
-        <div class="metric-value text-violet-600">Mod {{ $run['experiment_mode'] ?? '—' }}</div>
-        <div class="metric-label">Deney Modu</div>
-    </div>
-
-    {{-- Target column --}}
-    <div class="metric-card">
-        <div class="flex items-center justify-between mb-3">
-            <div class="w-9 h-9 bg-purple-100 rounded-lg flex items-center justify-center">
-                <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-                </svg>
-            </div>
-        </div>
-        <div class="metric-value text-xs font-mono">{{ $run['target_column'] ?? '—' }}</div>
-        <div class="metric-label">Hedef Sütun</div>
-    </div>
-
-    {{-- Total attempts --}}
-    <div class="metric-card">
-        <div class="flex items-center justify-between mb-3">
-            @php $status = $run['status'] ?? 'unknown'; @endphp
-            <div class="w-9 h-9 {{ $status === 'completed' ? 'bg-green-100' : ($status === 'failed' ? 'bg-red-100' : 'bg-amber-100') }} rounded-lg flex items-center justify-center">
-                <svg class="w-5 h-5 {{ $status === 'completed' ? 'text-green-600' : ($status === 'failed' ? 'text-red-500' : 'text-amber-600') }}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    @if($status === 'completed')
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    @else
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    @endif
-                </svg>
-            </div>
-        </div>
-        <div class="metric-value">{{ count($attempts) }}</div>
-        <div class="metric-label">Toplam Deneme</div>
-    </div>
-</div>
-
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-    {{-- MAIN CONTENT --}}
-    <div class="lg:col-span-2 space-y-5">
-
-        {{-- Değerleme Özet Raporlaması --}}
-        <div class="card p-5">
-            <div class="flex items-center gap-2 mb-4">
-                <div class="w-6 h-6 bg-violet-100 rounded-md flex items-center justify-center">
-                    <svg class="w-3.5 h-3.5 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                    </svg>
-                </div>
-                <h2 class="font-semibold text-slate-900">Değerleme Özet Raporlaması</h2>
-            </div>
-            <div class="grid grid-cols-2 gap-4 text-sm">
-                <div class="space-y-3">
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Veri Seti</span>
-                        <span class="font-medium text-slate-900 text-xs truncate max-w-32">{{ $run['file_name'] ?? '—' }}</span>
-                    </div>
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Hedef Değişken</span>
-                        <span class="font-mono text-slate-900 text-xs">{{ $run['target_column'] ?? '—' }}</span>
-                    </div>
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Deney Modu</span>
-                        <span class="font-semibold text-slate-900 text-xs">Mod {{ $run['experiment_mode'] ?? '—' }}</span>
-                    </div>
-                    <div class="flex justify-between py-2">
-                        <span class="text-slate-500 text-xs">Durum</span>
-                        <span class="{{ $status === 'completed' ? 'badge-completed' : ($status === 'failed' ? 'badge-failed' : 'badge-running') }}">
-                            {{ $status === 'completed' ? 'Tamamlandı' : ($status === 'failed' ? 'Başarısız' : ucfirst($status)) }}
-                        </span>
-                    </div>
-                </div>
-                <div class="space-y-3">
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Max Deneme</span>
-                        <span class="font-semibold text-slate-900 text-xs">{{ $run['max_attempts'] ?? '3' }}</span>
-                    </div>
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Rastgele Tohum</span>
-                        <span class="font-mono text-slate-900 text-xs">{{ $run['random_seed'] ?? '42' }}</span>
-                    </div>
-                    <div class="flex justify-between py-2 border-b border-slate-50">
-                        <span class="text-slate-500 text-xs">Run ID</span>
-                        <span class="font-mono text-slate-900 text-xs">{{ $runId }}</span>
-                    </div>
-                    <div class="flex justify-between py-2">
-                        <span class="text-slate-500 text-xs">Başlangıç</span>
-                        <span class="text-slate-900 text-xs">{{ isset($run['created_at']) ? date('d.m.Y H:i', strtotime($run['created_at'])) : '—' }}</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        {{-- Akademik doğruluk analizi chart --}}
-        @if(!empty($attempts))
-        <div class="card p-5">
-            <h2 class="font-semibold text-slate-900 mb-1">Akademik Not-Alıntı Bazı Tahmin Doğruluğu Analizi</h2>
-            <p class="text-xs text-slate-500 mb-4">Cross-validation deneme skorları</p>
-            <canvas id="cvChart" height="120"></canvas>
-        </div>
-        @endif
-
-        {{-- Best strategy --}}
-        @if($report && !empty($report['best_strategy']))
-        @php $bs = $report['best_strategy']; @endphp
-        <div class="card p-5">
-            <div class="flex items-center gap-2 mb-4">
-                <div class="w-6 h-6 bg-green-100 rounded-md flex items-center justify-center">
-                    <svg class="w-3.5 h-3.5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
-                    </svg>
-                </div>
-                <h2 class="font-semibold text-slate-900">Başarılı El Sıkışması & LightGBM/Boost Teknoloji</h2>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-                @if(isset($bs['missing_value_strategy']))
-                <div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                    <div class="text-xs text-slate-500 mb-1 uppercase tracking-wide text-[10px]">Eksik Değer</div>
-                    <div class="font-semibold text-slate-900 text-sm">{{ $bs['missing_value_strategy'] }}</div>
-                </div>
-                @endif
-                @if(isset($bs['scaling_strategy']))
-                <div class="bg-violet-50 rounded-xl p-3 border border-violet-100">
-                    <div class="text-xs text-violet-500 mb-1 uppercase tracking-wide text-[10px]">Ölçeklendirme</div>
-                    <div class="font-semibold text-slate-900 text-sm">{{ $bs['scaling_strategy'] }}</div>
-                </div>
-                @endif
-                @if(isset($bs['encoding_strategy']))
-                <div class="bg-purple-50 rounded-xl p-3 border border-purple-100">
-                    <div class="text-xs text-purple-500 mb-1 uppercase tracking-wide text-[10px]">Kodlama</div>
-                    <div class="font-semibold text-slate-900 text-sm">{{ $bs['encoding_strategy'] }}</div>
-                </div>
-                @endif
-                @if(isset($bs['outlier_strategy']))
-                <div class="bg-amber-50 rounded-xl p-3 border border-amber-100">
-                    <div class="text-xs text-amber-500 mb-1 uppercase tracking-wide text-[10px]">Aykırı Değer</div>
-                    <div class="font-semibold text-slate-900 text-sm">{{ $bs['outlier_strategy'] }}</div>
-                </div>
-                @endif
-            </div>
-        </div>
-        @endif
-
-        {{-- Strategy comparison table --}}
-        @if(!empty($attempts))
-        <div class="card overflow-hidden">
-            <div class="p-5 border-b border-slate-100 flex items-center justify-between">
-                <h2 class="font-semibold text-slate-900">Strateji ve Dönüşüm Karşılaştırması</h2>
-                <span class="text-xs text-slate-400">{{ count($attempts) }} deneme</span>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-sm data-table">
-                    <thead>
-                        <tr>
-                            <th>DENEME</th>
-                            <th>STRATEJİ ADI</th>
-                            <th class="text-right">CV SKORU</th>
-                            <th>DURUM</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        @foreach($attempts as $attempt)
-                        @php
-                            $isMax = isset($attempt['cv_score']) && $attempt['cv_score'] == collect($attempts)->max('cv_score');
-                        @endphp
-                        <tr class="hover:bg-slate-50 transition-colors {{ $isMax ? 'bg-violet-50/50' : '' }}">
-                            <td>
-                                <div class="flex items-center gap-2">
-                                    @if($isMax)
-                                    <svg class="w-3.5 h-3.5 text-violet-600" fill="currentColor" viewBox="0 0 24 24">
-                                        <path d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/>
-                                    </svg>
-                                    @endif
-                                    <span class="font-semibold text-slate-900 text-xs">
-                                        Deneme #{{ $attempt['attempt_number'] ?? ($loop->index + 1) }}
-                                    </span>
-                                </div>
-                            </td>
-                            <td class="text-xs text-slate-600">{{ $attempt['strategy_name'] ?? '—' }}</td>
-                            <td class="text-right">
-                                @if(isset($attempt['cv_score']))
-                                <span class="font-mono font-bold text-sm {{ $isMax ? 'text-violet-700' : 'text-slate-700' }}">
-                                    {{ number_format($attempt['cv_score'], 4) }}
-                                </span>
-                                @else
-                                <span class="text-slate-400 text-xs">—</span>
-                                @endif
-                            </td>
-                            <td>
-                                @if(isset($attempt['error_message']))
-                                <span class="badge-failed">Hata</span>
-                                @else
-                                <span class="badge-completed">Başarılı</span>
-                                @endif
-                            </td>
-                        </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-        </div>
-        @endif
-
-        {{-- LLM reasoning --}}
-        @if($report && !empty($report['llm_reasoning']))
-        <div class="card p-5">
-            <h2 class="font-semibold text-slate-900 mb-3">LLM Muhakemesi</h2>
-            <div class="bg-slate-50 rounded-xl p-4 text-sm text-slate-700 leading-relaxed whitespace-pre-line border border-slate-100 font-mono text-xs">{{ $report['llm_reasoning'] }}</div>
-        </div>
-        @endif
-
-        {{-- Memory used --}}
-        @if($report && !empty($report['memory_used']))
-        <div class="card p-5">
-            <div class="flex items-center gap-2 mb-3">
-                <svg class="w-4 h-4 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
-                </svg>
-                <h2 class="font-semibold text-slate-900">Kullanılan Deneyim Belleği</h2>
-            </div>
-            <div class="bg-purple-50 rounded-xl p-4 border border-purple-100">
-                <pre class="whitespace-pre-wrap font-mono text-xs text-slate-600">{{ json_encode($report['memory_used'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
-            </div>
-        </div>
-        @endif
-
-        {{-- Bottom: Recommended preprocessing strategy comparison --}}
-        <div class="card p-5 bg-gradient-to-r from-slate-50 to-violet-50 border-violet-100">
-            <h2 class="font-semibold text-slate-900 mb-4">Önerilen Ön İşleme Stratejisi Karşılaştırma Raporu</h2>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                @foreach([
-                    ['Scaling', 'StandardScaler', 'bg-violet-50 border-violet-100', 'text-violet-600'],
-                    ['Encoding', 'OneHotEncoder', 'bg-purple-50 border-purple-100', 'text-purple-600'],
-                    ['Missing', 'Median Imputer', 'bg-amber-50 border-amber-100', 'text-amber-600'],
-                    ['Outlier', 'IQR Method', 'bg-green-50 border-green-100', 'text-green-600'],
-                ] as [$name, $default, $bg, $textColor])
-                @php
-                    $strategyKey = strtolower($name) . '_strategy';
-                    $strategyValue = $report && isset($report['best_strategy'][$strategyKey])
-                        ? $report['best_strategy'][$strategyKey]
-                        : $default;
-                @endphp
-                <div class="bg-white rounded-xl p-3 border border-slate-200">
-                    <div class="text-[10px] text-slate-400 uppercase tracking-wide mb-1.5">{{ $name }}</div>
-                    <div class="text-sm font-bold text-slate-900">{{ $strategyValue }}</div>
-                    <div class="mt-1.5">
-                        <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium {{ $bg }} {{ $textColor }} border">
-                            Önerilen
-                        </span>
-                    </div>
-                </div>
-                @endforeach
-            </div>
-        </div>
-    </div>
-
-    {{-- RIGHT: Attempts + meta --}}
-    <div class="space-y-5">
-
-        {{-- Score summary --}}
-        <div class="card p-5">
-            <h3 class="font-semibold text-slate-900 mb-4 text-sm">Skor Özeti</h3>
-
-            @if(!empty($attempts))
-            @php
-                $scores = array_filter(array_column($attempts, 'cv_score'));
-                $bestAttemptScore = !empty($scores) ? max($scores) : null;
-                $avgScore = !empty($scores) ? array_sum($scores) / count($scores) : null;
-            @endphp
-            <div class="space-y-3">
-                @if($bestAttemptScore)
-                <div class="bg-violet-50 rounded-xl p-3 text-center">
-                    <div class="text-2xl font-bold text-violet-700 font-mono">{{ number_format($bestAttemptScore, 4) }}</div>
-                    <div class="text-xs text-violet-500 mt-0.5">En İyi CV Skoru</div>
-                </div>
-                @endif
-                @if($avgScore)
-                <div class="bg-slate-50 rounded-xl p-3 text-center">
-                    <div class="text-lg font-bold text-slate-700 font-mono">{{ number_format($avgScore, 4) }}</div>
-                    <div class="text-xs text-slate-500 mt-0.5">Ortalama CV Skoru</div>
-                </div>
-                @endif
-            </div>
-            @else
-            <p class="text-xs text-slate-400 text-center py-4">Skor verisi yok</p>
-            @endif
-        </div>
-
-        {{-- Attempts list --}}
-        <div class="card p-5">
-            <h3 class="font-semibold text-slate-900 mb-4 text-sm">Deneme Detayları</h3>
-            @if(empty($attempts))
-            <p class="text-xs text-slate-400 text-center py-4">Deneme verisi yok</p>
-            @else
-            <div class="space-y-2.5">
-                @foreach($attempts as $attempt)
-                @php
-                    $isMax = isset($attempt['cv_score']) && $attempt['cv_score'] == collect($attempts)->max('cv_score');
-                @endphp
-                <div class="rounded-xl p-3 border {{ $isMax ? 'border-violet-200 bg-violet-50' : 'border-slate-100 bg-slate-50' }}">
-                    <div class="flex items-center justify-between mb-1.5">
-                        <div class="flex items-center gap-1.5">
-                            @if($isMax)
-                            <span class="text-[10px] font-bold bg-violet-600 text-white px-1.5 py-0.5 rounded">BEST</span>
-                            @endif
-                            <span class="text-xs font-bold text-slate-800">
-                                Deneme {{ $attempt['attempt_number'] ?? ($loop->index + 1) }}
-                            </span>
-                        </div>
-                        @if(isset($attempt['cv_score']))
-                        <span class="font-mono text-sm font-bold {{ $isMax ? 'text-violet-700' : 'text-slate-700' }}">
-                            {{ number_format($attempt['cv_score'], 4) }}
-                        </span>
-                        @endif
-                    </div>
-                    @if(isset($attempt['strategy_name']))
-                    <p class="text-[11px] text-slate-500">{{ $attempt['strategy_name'] }}</p>
-                    @endif
-                    @if(isset($attempt['error_message']))
-                    <p class="text-[11px] text-red-600 mt-1">{{ Str::limit($attempt['error_message'], 80) }}</p>
-                    @endif
-                </div>
-                @endforeach
-            </div>
-            @endif
-        </div>
-
-        {{-- Run meta --}}
-        <div class="card p-5 text-sm">
-            <h3 class="font-semibold text-slate-900 mb-3 text-sm">Çalışma Detayları</h3>
-            <div class="space-y-2.5">
-                <div class="flex justify-between py-1 border-b border-slate-50">
-                    <span class="text-xs text-slate-500">Run ID</span>
-                    <span class="font-mono text-xs text-slate-900">{{ $runId }}</span>
-                </div>
-                @if(isset($run['max_attempts']))
-                <div class="flex justify-between py-1 border-b border-slate-50">
-                    <span class="text-xs text-slate-500">Maks. Deneme</span>
-                    <span class="text-xs font-semibold">{{ $run['max_attempts'] }}</span>
-                </div>
-                @endif
-                @if(isset($run['random_seed']))
-                <div class="flex justify-between py-1 border-b border-slate-50">
-                    <span class="text-xs text-slate-500">Tohum</span>
-                    <span class="font-mono text-xs">{{ $run['random_seed'] }}</span>
-                </div>
-                @endif
-                @if(isset($run['created_at']))
-                <div class="flex justify-between py-1">
-                    <span class="text-xs text-slate-500">Başlangıç</span>
-                    <span class="text-xs">{{ date('d.m.Y H:i', strtotime($run['created_at'])) }}</span>
-                </div>
-                @endif
-            </div>
-        </div>
-
-        {{-- Download report --}}
-        <div class="card p-4">
-            <h3 class="font-semibold text-slate-900 mb-3 text-sm">Rapor İşlemleri</h3>
-            <div class="space-y-2">
-                <button class="btn-secondary w-full justify-center text-xs">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                    </svg>
-                    PDF Rapor İndir
-                </button>
-                <a href="{{ route('memory.index') }}" class="btn-secondary w-full justify-center text-xs">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
-                    </svg>
-                    Bellek Aktarımı Görüntüle
-                </a>
-            </div>
-        </div>
-    </div>
-</div>
-@else
-<div class="card p-16 text-center">
-    <svg class="w-12 h-12 text-slate-200 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-    </svg>
-    <p class="text-slate-500 font-medium">Rapor bulunamadı</p>
-    <a href="{{ route('analysis.history') }}" class="btn-primary mt-5 inline-flex">Geçmişe Dön</a>
+@if(($run['status'] ?? '') !== 'completed')
+<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800">
+    Bu analiz <strong>{{ $run['status'] }}</strong> durumunda. {{ $run['error_message'] ?? '' }}
 </div>
 @endif
+
+{{-- Summary --}}
+<div class="card p-5 mb-6">
+    <div class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+        <div><span class="text-gray-500">Veri seti:</span> <span class="font-medium">{{ $run['dataset_name'] ?? '—' }}</span>
+            @if(!empty($run['dataset_source']))<span class="text-xs text-gray-400">({{ $run['dataset_source'] }}{{ !empty($run['source_dataset_id']) ? ':'.$run['source_dataset_id'] : '' }})</span>@endif
+        </div>
+        <div><span class="text-gray-500">Hedef:</span> <span class="font-medium">{{ $run['target_column'] ?? '—' }}</span></div>
+        <div><span class="text-gray-500">Görev:</span> <span class="font-medium">{{ $isClf ? 'Sınıflandırma' : ($task === 'regression' ? 'Regresyon' : '—') }}</span></div>
+        <div><span class="text-gray-500">Mod:</span> <span class="font-medium">{{ $modeLabels[$run['experiment_mode']] ?? $run['experiment_mode'] }}</span></div>
+        <div><span class="text-gray-500">Model:</span> <span class="font-medium">{{ $isClf ? 'LogisticRegression' : 'Ridge' }}</span></div>
+        <div><span class="text-gray-500">Tohum:</span> <span class="font-medium">{{ $run['random_seed'] ?? '—' }}</span></div>
+        <div><span class="text-gray-500">LLM:</span> <span class="font-medium">{{ ($run['llm_mode'] ?? '') === 'deterministic' ? 'Deterministik (LLM yok)' : (in_array($run['experiment_mode'], ['A', 'B']) ? 'Kullanılmaz' : 'Gemini') }}</span></div>
+    </div>
+    @if(!empty($run['user_request']))
+    <p class="text-xs text-gray-500 mt-3">İstek: “{{ $run['user_request'] }}”</p>
+    @endif
+</div>
+
+{{-- CV vs Test --}}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <div class="card p-5 border-t-4 border-t-violet-500">
+        <div class="text-xs font-semibold uppercase tracking-wider text-violet-700">Çapraz doğrulama (strateji seçimi)</div>
+        <p class="text-[11px] text-gray-500 mt-1">Yalnızca eğitim bölümünde {{ $nSplits }}-katlı CV. Strateji seçimi ve öz-düzeltme bu skorlarla yapılır.</p>
+        <div class="grid grid-cols-2 gap-4 mt-4">
+            <div>
+                <div class="text-3xl font-bold text-gray-900">{{ $fmt($report['cv_primary_score'] ?? $run['cv_primary_score'] ?? null) }}</div>
+                <div class="text-xs text-gray-500">{{ $primaryName }} {{ $isClf ? '(yüksek iyi)' : '(düşük iyi)' }}</div>
+                @if(isset($bestAttempt['cv_scores_detail']['std']))
+                <div class="text-[11px] text-gray-400">± {{ $fmt($bestAttempt['cv_scores_detail']['std'], 3) }} (katlar arası std)</div>
+                @endif
+            </div>
+            <div>
+                <div class="text-3xl font-bold text-gray-700">{{ $fmt($run['cv_secondary_score'] ?? null) }}</div>
+                <div class="text-xs text-gray-500">{{ $secondaryName }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="card p-5 border-t-4 border-t-emerald-500">
+        <div class="text-xs font-semibold uppercase tracking-wider text-emerald-700">Held-out test (%20, yalnızca nihai değerlendirme)</div>
+        <p class="text-[11px] text-gray-500 mt-1">Seçilen en iyi strateji bir kez test bölümünde değerlendirildi. Test sonuçları seçimde veya bellekte kullanılmaz.</p>
+        <div class="grid grid-cols-2 gap-4 mt-4">
+            <div>
+                <div class="text-3xl font-bold text-gray-900">{{ $fmt($report['final_test_primary_score'] ?? null) }}</div>
+                <div class="text-xs text-gray-500">{{ $primaryName }}</div>
+            </div>
+            <div>
+                <div class="text-3xl font-bold text-gray-700">{{ $fmt($report['final_test_secondary_score'] ?? null) }}</div>
+                <div class="text-xs text-gray-500">{{ $secondaryName }}</div>
+            </div>
+        </div>
+        <div class="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-[11px] text-gray-600">
+            @foreach(['accuracy' => 'Accuracy', 'precision_macro' => 'Precision (macro)', 'recall_macro' => 'Recall (macro)', 'r2' => 'R²', 'test_rows' => 'Test satırı'] as $k => $label)
+                @if(isset($testDetail[$k]))
+                <span>{{ $label }}: <strong>{{ is_numeric($testDetail[$k]) && $k !== 'test_rows' ? $fmt($testDetail[$k]) : $testDetail[$k] }}</strong></span>
+                @endif
+            @endforeach
+        </div>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+    {{-- Best strategy --}}
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Seçilen strateji</h2>
+        @if($best)
+        <dl class="text-xs space-y-1.5">
+            @foreach(['imputation_numeric' => 'Sayısal eksik değer', 'imputation_categorical' => 'Kategorik eksik değer', 'scaling_method' => 'Ölçekleme', 'encoding_method' => 'Kodlama', 'outlier_handling' => 'Aykırı değer', 'feature_selection' => 'Özellik seçimi'] as $k => $label)
+            <div class="flex justify-between"><dt class="text-gray-500">{{ $label }}</dt><dd class="font-mono">{{ $best[$k] ?? '—' }}</dd></div>
+            @endforeach
+        </dl>
+        @else
+        <p class="text-xs text-gray-400">Strateji kaydı yok.</p>
+        @endif
+        @if(!empty($report['selection_rationale']))
+        <p class="text-[11px] text-gray-600 mt-3 border-t border-gray-100 pt-3">{{ $report['selection_rationale'] }}</p>
+        @endif
+    </div>
+
+    {{-- Run facts --}}
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Çalıştırma</h2>
+        <dl class="text-xs space-y-1.5">
+            <div class="flex justify-between"><dt class="text-gray-500">Deneme</dt><dd>{{ $run['attempt_count'] ?? 0 }} / {{ $run['max_attempts'] ?? '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Sonlanma</dt><dd class="text-right">{{ $run['termination_label'] ?? $run['termination_reason'] ?? '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">LLM sağlayıcı çağrısı</dt><dd>{{ $report['total_provider_calls'] ?? 0 }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Toplam süre</dt><dd>{{ isset($report['total_duration_seconds']) ? number_format($report['total_duration_seconds'], 1).' sn' : '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Başlangıç</dt><dd>{{ $run['started_at'] ?? '—' }}</dd></div>
+            @if($protocol)
+            <div class="flex justify-between"><dt class="text-gray-500">Protokol</dt><dd class="font-mono text-[10px]">{{ $protocol['protocol_version'] ?? '' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Bölme</dt><dd>{{ $protocol['split'] ?? '—' }}, test %{{ isset($protocol['test_size']) ? (int) ($protocol['test_size'] * 100) : '—' }}</dd></div>
+            @endif
+            @if($prep)
+            <div class="flex justify-between"><dt class="text-gray-500">Eğitim / test satırı</dt><dd>{{ $prep['train_rows'] ?? '—' }} / {{ $prep['test_rows'] ?? '—' }}</dd></div>
+            @endif
+        </dl>
+    </div>
+
+    {{-- Memory --}}
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Deneyim belleği</h2>
+        @if(!in_array($run['experiment_mode'], ['D']))
+            <p class="text-xs text-gray-500">{{ $run['experiment_mode'] === 'C' ? 'Mod C belleği okumaz; denemeler deneyim olarak kaydedildi.' : 'Bu modda bellek kullanılmaz.' }}</p>
+        @elseif(!$memory)
+            <p class="text-xs text-gray-500">Geri çağırma kaydı yok.</p>
+        @elseif(!$memory['hit'])
+            <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-semibold">MISS</span>
+            <p class="text-xs text-gray-600 mt-2">Eşik ({{ $memory['threshold'] }}) üstünde uyumlu deneyim bulunamadı. Değerlendirilen çalıştırma: {{ $memory['considered_runs'] ?? 0 }}.</p>
+            @if(!empty($memory['nearest_below_threshold']))
+            <p class="text-[11px] text-gray-500 mt-1">En yakın: {{ $memory['nearest_below_threshold']['source_dataset_name'] ?? '?' }} (benzerlik {{ $fmt($memory['nearest_below_threshold']['similarity'] ?? null, 3) }})</p>
+            @endif
+        @else
+            <span class="px-2 py-0.5 rounded bg-green-100 text-green-700 text-[10px] font-semibold">HIT</span>
+            <ul class="text-[11px] mt-2 space-y-1.5">
+                @foreach($memory['experiences'] ?? [] as $e)
+                <li class="bg-green-50/60 rounded p-1.5">
+                    <div><strong>{{ $e['source_dataset_name'] ?? '?' }}</strong> · benzerlik {{ $fmt($e['similarity'], 3) }}</div>
+                    <div class="text-gray-500">CV {{ $e['primary_metric'] }}={{ $fmt($e['cv_primary_score']) }} — {{ $e['reason'] }}</div>
+                </li>
+                @endforeach
+            </ul>
+            @if(!empty($memory['usage']))
+            <p class="text-[11px] text-gray-600 mt-2">Kullanım: {{ json_encode($memory['usage'], JSON_UNESCAPED_UNICODE) }}</p>
+            @endif
+        @endif
+    </div>
+</div>
+
+{{-- Charts --}}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"
+     x-data="reportCharts(@js($attemptsList), @js($isClf))" x-init="draw()">
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Denemelere göre CV {{ $primaryName }}</h2>
+        <div class="h-56"><canvas x-ref="attempts"></canvas></div>
+    </div>
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">{{ $isClf ? 'Karışıklık matrisi (held-out test)' : 'Hata özeti (held-out test)' }}</h2>
+        @if($isClf && !empty($cmMatrix))
+        <div class="overflow-x-auto">
+            <table class="text-xs mx-auto">
+                <tr><td></td>@foreach($cmMatrix as $j => $_)<th class="px-3 py-1 text-gray-500 font-medium">Tahmin: {{ $cmLabels[$j] ?? $j }}</th>@endforeach</tr>
+                @php $cmMax = max(1, max(array_map('max', $cmMatrix))); @endphp
+                @foreach($cmMatrix as $i => $row)
+                <tr>
+                    <th class="px-3 py-1 text-gray-500 font-medium text-right">Gerçek: {{ $cmLabels[$i] ?? $i }}</th>
+                    @foreach($row as $j => $v)
+                    <td class="px-4 py-2 text-center font-semibold {{ $i === $j ? 'text-white' : 'text-gray-800' }}"
+                        style="background-color: rgba({{ $i === $j ? '124,58,237' : '239,68,68' }}, {{ 0.12 + 0.75 * ($v / $cmMax) }})">{{ $v }}</td>
+                    @endforeach
+                </tr>
+                @endforeach
+            </table>
+        </div>
+        @elseif(!$isClf)
+        <dl class="text-xs space-y-1.5">
+            <div class="flex justify-between"><dt class="text-gray-500">RMSE</dt><dd>{{ $fmt($report['final_test_primary_score'] ?? null) }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">MAE</dt><dd>{{ $fmt($report['final_test_secondary_score'] ?? null) }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">R²</dt><dd>{{ $fmt($testDetail['r2'] ?? null) }}</dd></div>
+        </dl>
+        @else
+        <p class="text-xs text-gray-400">Karışıklık matrisi bu çalıştırma için kaydedilmemiş.</p>
+        @endif
+    </div>
+</div>
+
+{{-- Attempts --}}
+<div class="card overflow-hidden mb-6">
+    <div class="px-5 py-3 border-b border-gray-100"><h2 class="text-sm font-semibold text-gray-900">Deneme geçmişi</h2></div>
+    <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+            <thead class="bg-gray-50 text-gray-500">
+                <tr>
+                    <th class="px-3 py-2 text-left">#</th><th class="px-3 py-2 text-left">Durum</th><th class="px-3 py-2 text-left">Kaynak</th>
+                    <th class="px-3 py-2 text-left">Strateji</th><th class="px-3 py-2 text-right">CV {{ $primaryName }}</th>
+                    <th class="px-3 py-2 text-right">± std</th><th class="px-3 py-2 text-right">CV {{ $secondaryName }}</th><th class="px-3 py-2 text-left">Gerekçe / geri bildirim</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-50">
+                @forelse($attemptsList as $a)
+                <tr class="{{ ($a['strategy_id'] ?? null) === ($report['best_strategy_id'] ?? -1) ? 'bg-violet-50/50' : '' }}">
+                    <td class="px-3 py-2">{{ $a['attempt_number'] }}</td>
+                    <td class="px-3 py-2">{{ $a['status'] }}</td>
+                    <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px]">{{ $a['decision_source'] ?? '—' }}</span></td>
+                    <td class="px-3 py-2 font-mono text-[10px]">{{ implode(' · ', array_filter([$a['imputation_numeric'] ?? null, $a['imputation_categorical'] ?? null, $a['scaling_method'] ?? null, $a['encoding_method'] ?? null, $a['outlier_handling'] ?? null, $a['feature_selection'] ?? null])) }}</td>
+                    <td class="px-3 py-2 text-right font-semibold">{{ $fmt($a['cv_primary_score'] ?? null) }}</td>
+                    <td class="px-3 py-2 text-right">{{ $fmt($a['cv_scores_detail']['std'] ?? $a['cv_primary_std'] ?? null, 3) }}</td>
+                    <td class="px-3 py-2 text-right">{{ $fmt($a['cv_secondary_score'] ?? null) }}</td>
+                    <td class="px-3 py-2 text-[11px] text-gray-600 max-w-md">
+                        {{ $a['rationale'] ?? '' }}
+                        @if(!empty($a['feedback']['recommendation']))<div class="text-gray-400 mt-0.5">→ {{ $a['feedback']['recommendation'] }}</div>@endif
+                        @if(!empty($a['error_message']))<div class="text-red-600">{{ $a['error_message'] }}</div>@endif
+                    </td>
+                </tr>
+                @empty
+                <tr><td colspan="8" class="px-3 py-6 text-center text-gray-400">Deneme kaydı yok.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    {{-- Profile summary --}}
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Veri profili (eğitim bölümü)</h2>
+        @if($profile)
+        <dl class="text-xs grid grid-cols-2 gap-x-6 gap-y-1.5">
+            <div class="flex justify-between"><dt class="text-gray-500">Satır</dt><dd>{{ $profile['rows'] ?? '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Özellik</dt><dd>{{ $profile['feature_count'] ?? '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Sayısal / kategorik</dt><dd>{{ count($profile['feature_types']['numeric'] ?? []) }} / {{ count($profile['feature_types']['categorical'] ?? []) }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Eksik oranı</dt><dd>{{ $fmt($profile['missing']['total_missing_ratio'] ?? null, 3) }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Tekrarlı satır</dt><dd>{{ $profile['duplicate_rows'] ?? 0 }}</dd></div>
+            @if($isClf)
+            <div class="flex justify-between"><dt class="text-gray-500">Dengesizlik (az/çok)</dt><dd>{{ $fmt($profile['target']['imbalance_ratio'] ?? null, 3) }}</dd></div>
+            @endif
+        </dl>
+        @if(!empty($profile['warnings']))
+        <ul class="mt-3 text-[11px] text-amber-700 list-disc list-inside">@foreach($profile['warnings'] as $w)<li>{{ $w }}</li>@endforeach</ul>
+        @endif
+        @if(!empty($run['dataset_id']))
+        <a href="{{ route('datasets.profile', $run['dataset_id']) }}" class="text-xs text-violet-600 hover:underline mt-3 inline-block">Tam veri profili →</a>
+        @endif
+        @else
+        <p class="text-xs text-gray-400">Profil kaydı yok.</p>
+        @endif
+    </div>
+
+    {{-- Research provenance --}}
+    <div class="card p-5">
+        <h2 class="text-sm font-semibold text-gray-900 mb-3">Veri kaynağı</h2>
+        @if($research)
+        <dl class="text-xs space-y-1.5">
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Orijinal sorgu</dt><dd class="text-right">{{ $research['original_query'] ?? '—' }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">İngilizce terimler</dt><dd class="text-right">{{ implode(', ', $research['intent']['keywords'] ?? []) }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Bulunan / reddedilen</dt><dd>{{ $research['total_candidates_found'] ?? 0 }} / {{ count($research['rejected_candidates'] ?? []) }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-gray-500">Araştırma LLM çağrısı</dt><dd>{{ $research['llm_calls_used'] ?? 0 }}</dd></div>
+        </dl>
+        @if(!empty($research['selection_rationale']))<p class="text-[11px] text-gray-600 mt-3">{{ $research['selection_rationale'] }}</p>@endif
+        @else
+        <p class="text-xs text-gray-500">Kayıtlı veri seti veya yükleme ile başlatıldı (araştırma yapılmadı).</p>
+        @endif
+    </div>
+</div>
+
+@if(!empty($run['events']))
+<details class="card p-5">
+    <summary class="text-sm font-semibold text-gray-900 cursor-pointer">Ajan olay günlüğü ({{ count($run['events']) }})</summary>
+    <ul class="mt-3 text-[11px] space-y-1 max-h-96 overflow-y-auto">
+        @foreach($run['events'] as $ev)
+        <li><span class="text-gray-400 font-mono">{{ $ev['timestamp'] }}</span> <span class="font-semibold">{{ $ev['agent'] }}</span> <span class="text-gray-400">{{ $ev['event_type'] }}</span> — {{ $ev['message'] }}</li>
+        @endforeach
+    </ul>
+</details>
+@endif
+
+@endif
+@endsection
 
 @push('scripts')
-@if(!empty($attempts))
 <script>
-document.addEventListener('DOMContentLoaded', () => {
-    const ctx = document.getElementById('cvChart');
-    if (!ctx) { return; }
-    const attempts = @json($attempts);
-    const labels = attempts.map((a, i) => 'Deneme ' + (a.attempt_number ?? (i + 1)));
-    const scores = attempts.map(a => a.cv_score ?? null);
-    const validScores = scores.filter(Boolean);
-    const maxScore = validScores.length ? Math.max(...validScores) : 0;
-
-    new Chart(ctx, {
-        type: 'bar',
-        data: {
-            labels,
-            datasets: [{
-                label: 'CV Skoru',
-                data: scores,
-                backgroundColor: scores.map(s =>
-                    s === maxScore ? 'rgba(59,130,246,0.9)' : 'rgba(148,163,184,0.5)'
-                ),
-                borderRadius: 8,
-                borderSkipped: false,
-            }]
-        },
-        options: {
-            responsive: true,
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    callbacks: {
-                        label: (ctx) => ctx.raw ? 'CV: ' + ctx.raw.toFixed(4) : 'Veri yok'
-                    }
-                }
-            },
-            scales: {
-                y: {
-                    beginAtZero: false,
-                    grid: { color: 'rgba(0,0,0,0.05)' },
-                    ticks: { font: { size: 11 } }
+function reportCharts(attempts, isClf) {
+    return {
+        draw() {
+            const ok = attempts.filter(a => a.cv_primary_score !== null && a.cv_primary_score !== undefined);
+            if (!ok.length || !this.$refs.attempts) { return; }
+            new Chart(this.$refs.attempts, {
+                type: 'line',
+                data: {
+                    labels: ok.map(a => '#' + a.attempt_number),
+                    datasets: [{
+                        label: isClf ? 'CV Macro F1' : 'CV RMSE',
+                        data: ok.map(a => a.cv_primary_score),
+                        borderColor: '#7c3aed', backgroundColor: 'rgba(124,58,237,0.15)', fill: true, tension: 0.2,
+                    }],
                 },
-                x: {
-                    grid: { display: false },
-                    ticks: { font: { size: 11 } }
-                }
-            }
-        }
-    });
-});
+                options: { maintainAspectRatio: false, plugins: { legend: { display: false } } },
+            });
+        },
+    };
+}
 </script>
-@endif
 @endpush
-
-@endsection
