@@ -39,7 +39,7 @@
             <div class="mb-10">
                 <h1 class="text-4xl font-bold text-gray-900 leading-tight mb-4">Veri Analizi,<br>Yapay Zekâ ile</h1>
                 <p class="text-gray-500 text-base leading-relaxed max-w-lg">
-                    Çok Ajanlı Demokratik Veri Analizi ve Ön İşleme Sistemi — Yapay Zekâ ve Veri Mühendisliği Tasarımı
+                    Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi — Yapay Zekâ ve Veri Mühendisliği Tasarımı
                 </p>
             </div>
 
@@ -97,8 +97,14 @@
     </div>
 
     {{-- RIGHT PANEL --}}
-    <div class="flex-1 bg-white flex items-center justify-center px-8 py-12">
+    <div class="flex-1 bg-white flex items-center justify-center px-5 sm:px-8 py-8 lg:py-12">
         <div class="w-full max-w-sm">
+
+            {{-- Project name (the info panel is hidden on small screens) --}}
+            <div class="lg:hidden mb-6">
+                <div class="text-gray-900 font-bold text-sm">ADI Platform</div>
+                <p class="text-xs text-gray-500 mt-0.5">Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi</p>
+            </div>
 
             {{-- Tab switcher --}}
             <div class="flex border border-gray-200 rounded-xl p-1 mb-8 bg-gray-50">
@@ -113,10 +119,10 @@
             </div>
 
             <h2 class="text-2xl font-bold text-gray-900 mb-1.5">Hesap Oluştur</h2>
-            <p class="text-sm text-gray-500 mb-8">Araştırma sistemine katılın — kurumsal erişim.</p>
+            <p class="text-sm text-gray-500 mb-8">Araştırma sistemine katılın.</p>
 
             @if(session('error'))
-            <div class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5">
+            <div class="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5" role="alert">
                 <svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                 </svg>
@@ -129,9 +135,9 @@
 
                 <div>
                     <label for="email" class="block text-sm font-semibold text-gray-800 mb-1.5">
-                        Kurumsal / Akademik E-posta
+                        E-posta
                     </label>
-                    <input type="email" id="email" name="email" value="{{ old('email') }}" required autofocus
+                    <input type="email" id="email" name="email" autocomplete="email" value="{{ old('email') }}" required autofocus
                         class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 placeholder-gray-400 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors @error('email') border-red-400 @enderror"
                         placeholder="isim@firat.edu.tr">
                     @error('email')
@@ -141,7 +147,7 @@
 
                 <div>
                     <label for="password" class="block text-sm font-semibold text-gray-800 mb-1.5">Parola</label>
-                    <input type="password" id="password" name="password" required
+                    <input type="password" id="password" name="password" autocomplete="new-password" required
                         class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 placeholder-gray-400 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors @error('password') border-red-400 @enderror"
                         placeholder="En az 8 karakter">
                     @error('password')
@@ -151,7 +157,7 @@
 
                 <div>
                     <label for="password_confirmation" class="block text-sm font-semibold text-gray-800 mb-1.5">Parola Tekrar</label>
-                    <input type="password" id="password_confirmation" name="password_confirmation" required
+                    <input type="password" id="password_confirmation" name="password_confirmation" autocomplete="new-password" required
                         class="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 placeholder-gray-400 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors"
                         placeholder="••••••••">
                 </div>

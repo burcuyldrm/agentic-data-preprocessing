@@ -7,14 +7,14 @@
 @section('content')
 
 @if($error)
-<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800">{{ $error }}</div>
+<div class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800" role="alert">{{ $error }}</div>
 @endif
 
 @if($stats)
 <div class="grid grid-cols-2 lg:grid-cols-6 gap-4 mb-6">
     @foreach([
         ['total', 'Toplam deneyim'], ['successful', 'Başarılı'], ['failed', 'Başarısız / reddedilen'],
-        ['best_strategies', 'Çalıştırma en iyisi'], ['hits', 'Geri çağırma: hit'], ['misses', 'Geri çağırma: miss'],
+        ['best_strategies', 'Çalıştırma en iyisi'], ['hits', 'Geri çağırma: bulundu'], ['misses', 'Geri çağırma: bulunamadı'],
     ] as [$key, $label])
     <div class="metric-card"><div class="metric-value">{{ $stats[$key] ?? 0 }}</div><div class="metric-label">{{ $label }}</div></div>
     @endforeach
@@ -28,27 +28,28 @@
 <div x-data="memoryBrowser()" x-init="load()" x-cloak>
     <div class="card p-4 mb-4 flex flex-wrap items-end gap-3">
         <div class="flex-1 min-w-48">
-            <label class="block text-[11px] text-gray-500 mb-1">Ara (veri seti / strateji)</label>
-            <input type="text" x-model.debounce.400ms="q" @input="page = 0; load()" class="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+            <label for="m-1" class="block text-[11px] text-gray-500 mb-1">Ara (veri seti / strateji)</label>
+            <input type="text" id="m-1" x-model.debounce.400ms="q" @input="page = 0; load()" class="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
         </div>
         <div>
-            <label class="block text-[11px] text-gray-500 mb-1">Görev</label>
-            <select x-model="taskType" @change="page = 0; load()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+            <label for="m-2" class="block text-[11px] text-gray-500 mb-1">Görev</label>
+            <select id="m-2" x-model="taskType" @change="page = 0; load()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
                 <option value="">Tümü</option><option value="classification">Sınıflandırma</option><option value="regression">Regresyon</option>
             </select>
         </div>
         <div>
-            <label class="block text-[11px] text-gray-500 mb-1">Durum</label>
-            <select x-model="status" @change="page = 0; load()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+            <label for="m-3" class="block text-[11px] text-gray-500 mb-1">Durum</label>
+            <select id="m-3" x-model="status" @change="page = 0; load()" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
                 <option value="">Tümü</option><option value="success">Başarılı</option><option value="failure">Başarısız / reddedilen</option>
             </select>
         </div>
         <label class="flex items-center gap-1.5 text-xs pb-2"><input type="checkbox" x-model="bestOnly" @change="page = 0; load()" class="rounded text-violet-600"> Yalnızca en iyi stratejiler</label>
     </div>
 
-    <template x-if="error"><div class="p-3 mb-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" x-text="error"></div></template>
+    <template x-if="error"><div class="p-3 mb-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert" x-text="error"></div></template>
 
     <div class="card overflow-hidden">
+        <div class="overflow-x-auto">
         <table class="w-full text-xs">
             <thead class="bg-gray-50 text-gray-500">
                 <tr>
@@ -58,21 +59,24 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-50">
-                <template x-if="!loading && items.length === 0">
-                    <tr><td colspan="10" class="px-3 py-10 text-center text-gray-400">Bellekte kayıt yok. Mod C veya D ile tamamlanan analizler deneyim olarak kaydedilir.</td></tr>
+                <template x-if="loading && items.length === 0">
+                    <tr><td colspan="10" class="px-3 py-10 text-center text-gray-500">Kayıtlar yükleniyor…</td></tr>
+                </template>
+                <template x-if="!loading && !error && items.length === 0">
+                    <tr><td colspan="10" class="px-3 py-10 text-center text-gray-500" x-text="q || taskType || status || bestOnly ? 'Filtreye uyan kayıt yok.' : 'Bellekte kayıt yok. Mod C veya D ile tamamlanan analizler deneyim olarak kaydedilir.'"></td></tr>
                 </template>
                 <template x-for="e in items" :key="e.id">
                     <tr class="hover:bg-gray-50/60 cursor-pointer" @click="open(e.id)">
-                        <td class="px-3 py-2 text-gray-400" x-text="e.id"></td>
+                        <td class="px-3 py-2"><button type="button" class="text-violet-600 hover:underline" @click.stop="open(e.id)" :aria-label="'Deneyim ' + e.id + ' ayrıntısı'" x-text="e.id"></button></td>
                         <td class="px-3 py-2 font-medium" x-text="e.dataset_name || ('#' + e.dataset_id)"></td>
                         <td class="px-3 py-2" x-text="e.task_type === 'classification' ? 'Sınıflandırma' : 'Regresyon'"></td>
                         <td class="px-3 py-2" x-text="e.experiment_mode + ' / #' + e.attempt_number"></td>
                         <td class="px-3 py-2 font-mono text-[10px]" x-text="e.strategy ? Object.values(e.strategy).join(' · ') : '—'"></td>
-                        <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px]" x-text="e.decision_source || '—'"></span></td>
+                        <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px] whitespace-nowrap" x-text="adi.label('decision', e.decision_source)"></span></td>
                         <td class="px-3 py-2 text-right font-mono" x-text="e.primary_metric + ' ' + adi.fmt(e.cv_primary_score)"></td>
                         <td class="px-3 py-2 text-right font-mono text-gray-500" x-text="adi.fmt(e.baseline_cv_score)"></td>
                         <td class="px-3 py-2">
-                            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="e.status === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'" x-text="e.status"></span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="e.status === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'" x-text="adi.label('attemptStatus', e.status)"></span>
                             <span x-show="e.is_best_in_run" class="ml-1 text-[10px] text-violet-700 font-semibold">en iyi</span>
                         </td>
                         <td class="px-3 py-2 text-gray-500 whitespace-nowrap" x-text="adi.datetime(e.created_at)"></td>
@@ -80,6 +84,7 @@
                 </template>
             </tbody>
         </table>
+        </div>
         <div class="px-4 py-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
             <span x-text="total + ' kayıt'"></span>
             <div class="flex gap-2">
@@ -92,10 +97,10 @@
     {{-- Detail drawer --}}
     <template x-if="detail">
         <div class="fixed inset-0 z-30 flex justify-end bg-black/20" @click.self="detail = null" @keydown.escape.window="detail = null">
-            <div class="w-full max-w-lg bg-white h-full overflow-y-auto p-6 shadow-xl">
+            <div class="w-full max-w-lg bg-white h-full overflow-y-auto p-4 sm:p-6 shadow-xl" role="dialog" aria-modal="true" aria-label="Deneyim ayrıntısı">
                 <div class="flex justify-between items-start mb-4">
                     <h3 class="text-sm font-semibold text-gray-900" x-text="'Deneyim #' + detail.id + ' — ' + (detail.dataset_name || '')"></h3>
-                    <button @click="detail = null" class="text-gray-400 hover:text-gray-600">✕</button>
+                    <button type="button" x-init="$el.focus()" @click="detail = null" aria-label="Kapat" class="p-1 text-gray-500 hover:text-gray-600">✕</button>
                 </div>
                 <dl class="text-xs space-y-1.5">
                     <div class="flex justify-between"><dt class="text-gray-500">Analiz</dt><dd><a class="text-violet-600 hover:underline" :href="@js(url('/analysis')) + '/' + detail.analysis_run_id + '/report'" x-text="'#' + detail.analysis_run_id"></a></dd></div>
@@ -105,9 +110,9 @@
                     <div class="flex justify-between"><dt class="text-gray-500">Hata nedeni</dt><dd class="text-right" x-text="detail.failure_reason || '—'"></dd></div>
                 </dl>
                 <h4 class="text-xs font-semibold text-gray-700 mt-4 mb-1">Strateji</h4>
-                <pre class="text-[10px] bg-gray-50 rounded p-2" x-text="JSON.stringify(detail.strategy, null, 2)"></pre>
+                <pre class="text-[10px] bg-gray-50 rounded p-2 overflow-x-auto" x-text="JSON.stringify(detail.strategy, null, 2)"></pre>
                 <h4 class="text-xs font-semibold text-gray-700 mt-4 mb-1">Profil tanımlayıcıları (benzerlik için)</h4>
-                <pre class="text-[10px] bg-gray-50 rounded p-2" x-text="JSON.stringify(detail.profile_fingerprint, null, 2)"></pre>
+                <pre class="text-[10px] bg-gray-50 rounded p-2 overflow-x-auto" x-text="JSON.stringify(detail.profile_fingerprint, null, 2)"></pre>
                 <h4 class="text-xs font-semibold text-gray-700 mt-4 mb-1">Geri çağıran analizleriniz</h4>
                 <p class="text-[11px] text-gray-400" x-show="!(detail.retrieved_by || []).length">Henüz geri çağrılmadı.</p>
                 <ul class="text-[11px] space-y-1">
