@@ -272,3 +272,7 @@ screenshots/
 
 # Research Agent downloaded datasets
 /data/research/
+
+# Deney veri setleri depoya eklenmez: python -m experiments.download_datasets
+/experiments/data/*
+!/experiments/data/.gitignore
