@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.licensing import LICENSE_COLUMNS_SQL, LicenseInfo, license_fields
 from src.api.params import DbInt, Offset
 from src.datasets.access import VISIBLE_NAME_SQL, redact_retrieval_names
 
@@ -85,7 +86,7 @@ class AttemptSummary(BaseModel):
     cv_scores_detail:       Optional[dict] = None
 
 
-class ReportDetail(BaseModel):
+class ReportDetail(LicenseInfo):
     best_strategy_id:           Optional[int]   = None
     final_test_primary_score:   Optional[float] = None
     final_test_secondary_score: Optional[float] = None
@@ -101,7 +102,7 @@ class ReportDetail(BaseModel):
     best_strategy:              Optional[dict]  = None
 
 
-class RunDetail(BaseModel):
+class RunDetail(LicenseInfo):
     id:               int
     status:           str
     experiment_mode:  str
@@ -134,7 +135,7 @@ class RunDetail(BaseModel):
     events:           list[dict] = []
 
 
-class RunResult(BaseModel):
+class RunResult(LicenseInfo):
     """Tek çalıştırmanın (mod) FR-09 rapor bölümü."""
     run_id:              int
     experiment_mode:     str
@@ -210,6 +211,7 @@ _RUN_SELECT = f"""
         d.column_count AS dataset_columns,
         d.source       AS dataset_source,
         d.source_dataset_id,
+        {LICENSE_COLUMNS_SQL},
         COALESCE(ar.task_type, dp.problem_type) AS task_type,
         rpt.cv_primary_score,
         rpt.final_test_primary_score,
@@ -334,8 +336,9 @@ def _attempt_rows_to_list(rows) -> list[AttemptSummary]:
 
 def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetail]:
     rpt = conn.execute(
-        """
+        f"""
         SELECT
+            {LICENSE_COLUMNS_SQL},
             rpt.best_strategy_id,
             rpt.final_test_primary_score,
             rpt.final_test_secondary_score,
@@ -356,6 +359,8 @@ def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetai
             ps.feature_selection
         FROM analysis_reports rpt
         LEFT JOIN preprocessing_strategies ps ON rpt.best_strategy_id = ps.id
+        JOIN analysis_runs ar ON ar.id = rpt.analysis_run_id
+        LEFT JOIN datasets d ON d.id = ar.dataset_id
         WHERE rpt.analysis_run_id = ?
         """,
         (run_id,),
@@ -396,6 +401,7 @@ def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetai
         selection_rationale=rpt["selection_rationale"],
         report_created_at=rpt["report_created_at"] or "",
         best_strategy=best_strategy,
+        **license_fields(rpt),
     )
 
 
@@ -430,6 +436,7 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "dataset_id": row["dataset_id"],
         "dataset_source": row["dataset_source"],
         "source_dataset_id": row["source_dataset_id"],
+        **license_fields(row),
         "job_id": row["job_id"],
         "target_column": row["target_column"],
         "llm_mode": row["llm_mode"],
@@ -758,6 +765,7 @@ def _run_result(conn: sqlite3.Connection, row: sqlite3.Row) -> RunResult:
         duration_seconds=report.total_duration_seconds,
         termination_reason=row["termination_reason"] or row["run_termination_reason"],
         error_message=row["error_message"],
+        **license_fields(row),
     )
 
 

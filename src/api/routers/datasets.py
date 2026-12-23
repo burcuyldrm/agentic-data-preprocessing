@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.licensing import LICENSE_COLUMNS_SQL, LicenseInfo, license_fields
 from src.api.params import DbInt, Offset
 from src.datasets.access import (
     ACCESS_JOIN_SQL,
@@ -41,7 +42,7 @@ router = APIRouter(prefix="/datasets", tags=["datasets"])
 # Pydantic modelleri
 # ---------------------------------------------------------------------------
 
-class DatasetSummary(BaseModel):
+class DatasetSummary(LicenseInfo):
     id:              int
     name:            str
     source:          str
@@ -91,7 +92,7 @@ _DATASET_SELECT = f"""
            d.file_size_bytes, d.download_status,
            CASE WHEN d.source IN ('openml', 'uci') THEN d.created_at
                 ELSE da.created_at END AS visible_created_at,
-           d.source_dataset_id, d.default_target, d.file_path,
+           d.source_dataset_id, d.default_target, d.file_path, {LICENSE_COLUMNS_SQL},
            (SELECT COUNT(*) FROM analysis_runs ar
              WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
     FROM datasets d {ACCESS_JOIN_SQL}
@@ -149,6 +150,7 @@ def _summary(r) -> DatasetSummary:
         default_target=r["default_target"],
         file_available=os.path.isfile(resolve_dataset_path(r["file_path"])),
         analysis_count=r["analysis_count"],
+        **license_fields(r),
     )
 
 

@@ -56,7 +56,7 @@ Parola en az 8 karakter, en fazla 72 bayttır.
 |---|---|---|
 | GET | `/datasets` | Erişilebilen veri setleri: `limit`, `offset` |
 | POST | `/datasets/upload` | CSV yükler (201); aynı içerikte `duplicate: true` |
-| GET | `/datasets/{dataset_id}` | Üst veri |
+| GET | `/datasets/{dataset_id}` | Üst veri ve [lisans](#lisans-alanları) |
 | GET | `/datasets/{dataset_id}/preview` | İlk satırlar (en fazla 10) ve sütunlar |
 | GET | `/datasets/{dataset_id}/profile` | Kullanıcının kendi son analizinin profili (yoksa 404) |
 | GET | `/datasets/{dataset_id}/profile/full` | Genişletilmiş profil: `target`, `task_type` |
@@ -123,6 +123,18 @@ Aynı kullanıcı aynı isteği 15 saniye içinde yinelerse yeni iş açılmaz, 
 - `llm_call_count`: strateji istemcisine başvuru; **LLM kullanılmasa da artar**
 - `provider_call_count`: gerçek sağlayıcı isteği
 - `duration_seconds`, `termination_reason`
+- veri setinin lisans alanları (aşağıda)
+
+### Lisans alanları
+
+`/research/register`, `/research/find`, `/datasets`, `/datasets/{dataset_id}`, `/results/{job_id}` (`results` öğelerinde), `/analysis/runs/{run_id}`, `/report` ve `/export` yanıtlarında bulunur:
+
+- `license`: kaynağın bildirdiği lisans metni; bilinmiyorsa `null`
+- `license_status`: `known` (kaynak bildirdi) veya `unknown` (bilinmiyor / doğrulanmadı)
+- `license_source`: lisansın okunduğu adres
+- `source_url`: veri setinin kaynak sayfası; yüklemelerde `null`
+
+Lisans yalnızca OpenML/UCI'dan alınır. İstemcinin gönderdiği lisans yok sayılır, kullanıcı yüklemeleri `unknown` kalır.
 
 ## 4. Hatalar
 

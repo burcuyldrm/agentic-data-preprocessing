@@ -24,6 +24,7 @@ from pydantic import BaseModel
 import src.config as config
 from src.agents.research_agent import ResearchAgent
 from src.api.dependencies import get_current_user, get_db
+from src.api.licensing import LicenseInfo
 from src.api.params import ResearchConstraints
 from src.datasets.access import grant_dataset_access
 
@@ -80,7 +81,7 @@ class RegisterCandidateRequest(BaseModel):
     intent: Optional[dict] = None
 
 
-class ResearchResponse(BaseModel):
+class ResearchResponse(LicenseInfo):
     status:                    str
     dataset_id:                Optional[int]   = None
     dataset_name:              Optional[str]   = None
