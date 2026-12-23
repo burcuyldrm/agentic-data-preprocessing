@@ -4,6 +4,7 @@ NFR-04 — Yüklenen veri setlerinde kullanıcı izolasyonu (A/B kullanıcı tes
 
 import json
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -245,3 +246,106 @@ def test_concurrent_first_open_does_not_race_migrations(tmp_path):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert [e for e in errors if "duplicate column" in e] == []
+
+
+# ---------------------------------------------------------------------------
+# Uçtan uca: iş akışı, senkron analiz, geçmiş ve deneyim belleği
+# ---------------------------------------------------------------------------
+
+# Değerler tekrar eder; tümü benzersiz sütunlar kimlik sayılıp atılırdı.
+_MODEL_CSV = "yas,gelir,hedef\n" + "".join(
+    f"{20 + i % 13},{1000 + 50 * (i % 17)},{int(i % 13 > 6)}\n" for i in range(120)
+)
+
+
+def _wait_job(client, headers, job_id, timeout=90):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        body = client.get(f"/analysis/status/{job_id}", headers=headers).json()
+        if body.get("status") not in ("running", "queued"):
+            return body
+        time.sleep(0.2)
+    raise AssertionError("iş zamanında bitmedi")
+
+
+def test_other_user_cannot_start_workflow_on_private_dataset(client, db):
+    ha, _ = _login(client, "wa@x.com")
+    hb, _ = _login(client, "wb@x.com")
+    ds = _upload(client, ha, "gizli_a.csv", _MODEL_CSV)["id"]
+    body = {"dataset_id": ds, "target": "hedef", "llm_mode": "deterministic", "experiment_mode": "A"}
+    denied = client.post("/analysis/jobs", headers=hb, json=body)
+    missing = client.post("/analysis/jobs", headers=hb, json={**body, "dataset_id": 999999})
+    assert denied.status_code == missing.status_code == 404
+    assert "gizli_a" not in denied.text
+    assert db.execute("SELECT COUNT(*) FROM async_jobs").fetchone()[0] == 0
+
+    accepted = client.post("/analysis/jobs", headers=ha, json=body)
+    assert accepted.status_code == 202, accepted.text
+    assert _wait_job(client, ha, accepted.json()["job_id"])["status"] == "completed"
+
+
+def test_sync_run_upload_is_visible_only_to_uploader(client):
+    ha, _ = _login(client, "sa@x.com")
+    hb, _ = _login(client, "sb@x.com")
+    resp = client.post("/analysis/run", headers=ha, data={"target": "hedef"},
+                       files={"file": ("senkron_a.csv", _MODEL_CSV, "text/csv")})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "completed"
+    assert "senkron_a.csv" in client.get("/datasets", headers=ha).text
+    assert "senkron_a" not in client.get("/datasets", headers=hb).text
+
+
+def test_same_content_and_memory_do_not_leak_file_name(client, db):
+    """B aynı içeriği ve benzer bir dosyayı kullanınca A'nın dosya adını hiçbir yanıtta görmez."""
+    ha, _ = _login(client, "ma@x.com")
+    hb, _ = _login(client, "mb@x.com")
+    similar = _MODEL_CSV + "25,1100,0\n30,1200,1\n"
+    ds_a = _upload(client, ha, "cok_gizli_a.csv", _MODEL_CSV)["id"]
+    base = {"target": "hedef", "llm_mode": "deterministic"}
+    job = client.post("/analysis/jobs", headers=ha, json={**base, "dataset_id": ds_a, "experiment_mode": "C"})
+    assert _wait_job(client, ha, job.json()["job_id"])["status"] == "completed"
+
+    same = _upload(client, hb, "b_ayni.csv", _MODEL_CSV)["id"]
+    other = _upload(client, hb, "b_benzer.csv", similar)["id"]
+    assert same == ds_a
+    for ds, mode in ((same, "A"), (other, "D")):
+        job_id = client.post("/analysis/jobs", headers=hb,
+                             json={**base, "dataset_id": ds, "experiment_mode": mode}).json()["job_id"]
+        done = _wait_job(client, hb, job_id)
+        assert done["status"] == "completed"
+        events = client.get(f"/analysis/jobs/{job_id}/events", headers=hb)
+        assert events.status_code == 200
+        assert "cok_gizli_a" not in json.dumps(done) + events.text
+        assert "cok_gizli_a" not in client.get(f"/results/{job_id}", headers=hb).text
+    # Bellek gerçekten A'nın deneyimini getirmiş olmalı; aksi halde test bir şey kanıtlamaz.
+    hit = db.execute("SELECT hit, result_json FROM memory_retrievals ORDER BY id DESC LIMIT 1").fetchone()
+    assert hit["hit"] == 1
+    assert "cok_gizli_a" not in hit["result_json"]
+    runs = client.get("/analysis/runs", headers=hb)
+    assert "b_ayni.csv" in runs.text and "cok_gizli_a" not in runs.text
+    for run in runs.json():
+        assert "cok_gizli_a" not in client.get(f"/analysis/runs/{run['id']}", headers=hb).text
+    assert client.get("/analysis/runs?q=cok_gizli", headers=hb).json() == []
+
+
+def test_sync_run_keeps_file_usable_and_broken_record_heals(client, db):
+    """/analysis/run kaydı sonradan da kullanılabilir; dosyası kaybolan kayıt yeniden yüklemede onarılır."""
+    h, _ = _login(client, "kalici@x.com")
+    resp = client.post("/analysis/run", headers=h, data={"target": "hedef", "experiment_mode": "A"},
+                       files={"file": ("k.csv", _MODEL_CSV, "text/csv")})
+    assert resp.status_code == 200, resp.text
+    ds = db.execute("SELECT id, file_path FROM datasets").fetchone()
+    assert client.get(f"/datasets/{ds['id']}/preview", headers=h).status_code == 200
+
+    db.execute("UPDATE datasets SET file_path = '/yok/eski.csv' WHERE id = ?", (ds["id"],))
+    db.commit()
+    assert client.get(f"/datasets/{ds['id']}/preview", headers=h).status_code != 200
+    assert _upload(client, h, "k.csv", _MODEL_CSV)["id"] == ds["id"]
+    assert client.get(f"/datasets/{ds['id']}/preview", headers=h).status_code == 200
+
+
+def test_sync_run_rejects_more_than_five_attempts(client):
+    h, _ = _login(client, "sinir@x.com")
+    resp = client.post("/analysis/run", headers=h, data={"target": "hedef", "max_attempts": "6"},
+                       files={"file": ("k.csv", _MODEL_CSV, "text/csv")})
+    assert resp.status_code == 422

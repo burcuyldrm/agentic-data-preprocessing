@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 from src.agents.analysis_agent import AnalysisAgent, PreparedData
 from src.agents.evaluation_agent import EvaluationAgent, is_better
 from src.core.hashing import compute_profile_hash, compute_strategy_signature
+from src.datasets.access import grant_dataset_access
 from src.datasets.repository import build_profile_summary, save_dataset, save_dataset_profile
 from src.evaluation.metrics import (
     build_preprocessor_from_strategy,
@@ -283,6 +284,8 @@ class Orchestrator:
                 "row_count":    len(df),
                 "column_count": len(df.columns),
             })
+            # Dosyayı kullanıcı kendisi sağladı; içerik kayıtlı olsa bile erişim kazanır.
+            grant_dataset_access(ctx.conn, user_id, dataset_id, dataset_name)
 
         run_id = create_analysis_run(
             ctx.conn,
@@ -408,6 +411,7 @@ class Orchestrator:
             ctx.conn, ctx.fingerprint, ctx.task_type,
             exclude_dataset_id=ctx.dataset_id,
             exclude_dataset_hash=ctx.dataset_hash,
+            user_id=ctx.user_id,
             top_k=_MEMORY_PRELOAD_LIMIT,
         )
         ctx.retrieval_id = save_retrieval(ctx.conn, ctx.run_id, ctx.job_id, result)

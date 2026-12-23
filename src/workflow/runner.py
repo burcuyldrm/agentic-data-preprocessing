@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Optional
 
 from src.core.utils import utc_now
-from src.llm_client import LLMConfigurationError, StubLLMClient, create_llm_client
+from src.datasets.access import can_access_dataset, grant_dataset_access, visible_dataset_name
+from src.llm_client import LLMConfigurationError, RuleBasedStrategyClient, StubLLMClient, create_llm_client
 from src.orchestration.config import OrchestratorConfig
 from src.orchestration.runner import Orchestrator
 from src.persistence.db import init_db
@@ -66,9 +67,9 @@ def resolve_dataset_path(file_path: str) -> str:
 
 
 def build_llm_client(llm_mode: str):
-    """llm_mode='deterministic' → açıkça seçilmiş stub; aksi halde ortam yapılandırması."""
+    """llm_mode='deterministic' → kural tabanlı geri bildirim politikası; aksi halde ortam yapılandırması."""
     if llm_mode == "deterministic":
-        return StubLLMClient()
+        return RuleBasedStrategyClient()
     return create_llm_client()
 
 
@@ -140,6 +141,11 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                       {"research_status": result.status, "failure_reason": result.failure_reason})
                 return
             dataset_id = result.dataset_id
+            conn = init_db(db_path)
+            try:
+                grant_dataset_access(conn, user_id, dataset_id, result.dataset_name)
+            finally:
+                conn.close()
             target = target or result.suggested_target
             task_type = task_type or (result.intent or {}).get("task_type")
             log.update_job(dataset_id=dataset_id)
@@ -155,13 +161,15 @@ def run_workflow_job(job_id: str, request: dict, user_id: int, db_path: str) -> 
                     "SELECT id, name, file_path, default_target, download_status FROM datasets WHERE id = ?",
                     (dataset_id,),
                 ).fetchone()
+                if row is not None and not can_access_dataset(conn, user_id, dataset_id):
+                    row = None
+                dataset_name = visible_dataset_name(conn, user_id, dataset_id)
             finally:
                 conn.close()
             if row is None:
                 _fail(f"Veri seti bulunamadı: dataset_id={dataset_id}", "dataset_missing")
                 return
             dataset_path = resolve_dataset_path(row["file_path"])
-            dataset_name = row["name"]
             target = target or row["default_target"]
             if not os.path.isfile(dataset_path):
                 _fail(f"Veri seti dosyası bulunamadı: {os.path.basename(dataset_path)}", "dataset_missing")

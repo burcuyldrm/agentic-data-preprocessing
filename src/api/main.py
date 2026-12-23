@@ -76,6 +76,7 @@ app.add_middleware(
 app.include_router(auth_router.router)
 app.include_router(analysis_router.router)
 app.include_router(runs_router.router)        # BE-01: analiz geçmişi
+app.include_router(runs_router.results_router)  # GET /results/{job_id}
 app.include_router(datasets_router.router)    # veri seti meta verisi
 app.include_router(memory_router.router)      # deneyim belleği
 app.include_router(research_router.router)    # FR-02/FR-03: araştırma ajanı

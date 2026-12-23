@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.datasets.access import VISIBLE_NAME_SQL, redact_retrieval_names
 
 router = APIRouter(prefix="/analysis/runs", tags=["analysis-history"])
 results_router = APIRouter(prefix="/results", tags=["results"])
@@ -182,7 +183,7 @@ class JobResult(BaseModel):
 # Ortak SQL yardımcısı
 # ---------------------------------------------------------------------------
 
-_RUN_SELECT = """
+_RUN_SELECT = f"""
     SELECT
         ar.id,
         ar.status,
@@ -195,6 +196,7 @@ _RUN_SELECT = """
         ar.finished_at,
         ar.error_message,
         ar.dataset_id,
+        ar.user_id,
         ar.job_id,
         ar.target_column,
         ar.llm_mode,
@@ -202,7 +204,7 @@ _RUN_SELECT = """
         ar.extended_profile,
         ar.protocol_json,
         ar.termination_reason AS run_termination_reason,
-        d.name         AS dataset_name,
+        {VISIBLE_NAME_SQL} AS dataset_name,
         d.row_count    AS dataset_rows,
         d.column_count AS dataset_columns,
         d.source       AS dataset_source,
@@ -222,6 +224,7 @@ _RUN_SELECT = """
           ORDER BY mr.id DESC LIMIT 1) AS memory_hit
     FROM analysis_runs ar
     LEFT JOIN datasets         d   ON ar.dataset_id = d.id
+    LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id
     LEFT JOIN dataset_profiles dp  ON ar.dataset_id = dp.dataset_id
     LEFT JOIN analysis_reports rpt ON ar.id = rpt.analysis_run_id
 """
@@ -404,7 +407,9 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     ).fetchone()
     memory = None
     if retrieval:
-        memory = _loads(retrieval["result_json"]) or {}
+        memory = redact_retrieval_names(
+            conn, row["user_id"], _loads(retrieval["result_json"]) or {}
+        )
         memory.update({"retrieval_id": retrieval["id"], "created_at": retrieval["created_at"]})
 
     research = None
@@ -487,7 +492,7 @@ def _filters(user_id, run_status, dataset_id, experiment_mode, q) -> tuple[str, 
         where_parts.append("ar.experiment_mode = ?")
         params.append(experiment_mode)
     if q:
-        where_parts.append("(d.name LIKE ? OR ar.user_request LIKE ?)")
+        where_parts.append(f"({VISIBLE_NAME_SQL} LIKE ? OR ar.user_request LIKE ?)")
         params += [f"%{q}%", f"%{q}%"]
     return " AND ".join(where_parts), params
 
@@ -511,6 +516,7 @@ def run_stats(
                SUM(ar.status = 'failed')    AS failed,
                COUNT(DISTINCT ar.dataset_id) AS datasets
         FROM analysis_runs ar LEFT JOIN datasets d ON d.id = ar.dataset_id
+        LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id
         WHERE {where_sql}
         """,
         params,
@@ -519,7 +525,8 @@ def run_stats(
         r["experiment_mode"]: r["n"]
         for r in conn.execute(
             f"SELECT ar.experiment_mode, COUNT(*) AS n FROM analysis_runs ar "
-            f"LEFT JOIN datasets d ON d.id = ar.dataset_id WHERE {where_sql} GROUP BY ar.experiment_mode",
+            f"LEFT JOIN datasets d ON d.id = ar.dataset_id "
+            f"LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id WHERE {where_sql} GROUP BY ar.experiment_mode",
             params,
         ).fetchall()
     }

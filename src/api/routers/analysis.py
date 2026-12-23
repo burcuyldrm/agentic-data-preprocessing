@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-import tempfile
 import threading
 import hashlib
 import json
@@ -31,6 +30,7 @@ from pydantic import BaseModel, Field
 import src.config as config
 from src.api.dependencies import get_current_user, get_db
 from src.core.utils import utc_now as _utc_now
+from src.datasets.access import can_access_dataset
 from src.orchestrator import Orchestrator, OrchestratorConfig
 from src.workflow.events import TERMINAL_JOB_STATUSES, derive_agent_states, fetch_events
 from src.workflow.executor import job_executor
@@ -233,7 +233,7 @@ def run_analysis(
     - `file`            : CSV dosyası (multipart/form-data)
     - `target`          : Hedef sütun adı
     - `experiment_mode` : A/B/C/D (varsayılan C)
-    - `max_attempts`    : Maksimum deneme sayısı (1–10)
+    - `max_attempts`    : Maksimum deneme sayısı (1–5)
     - `random_seed`     : Rastgelelik tohumu
     """
     if experiment_mode not in _VALID_MODES:
@@ -241,33 +241,28 @@ def run_analysis(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Geçersiz experiment_mode. Geçerli değerler: {sorted(_VALID_MODES)}",
         )
-    if not (1 <= max_attempts <= 10):
+    if not (1 <= max_attempts <= 5):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="max_attempts 1 ile 10 arasında olmalıdır.",
+            detail="max_attempts 1 ile 5 arasında olmalıdır.",
         )
 
-    suffix = os.path.splitext(file.filename or "upload.csv")[1] or ".csv"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(file.file.read())
-        tmp_path = tmp.name
-
-    try:
-        _validate_upload(tmp_path)
-        cfg    = OrchestratorConfig(
-            max_attempts    = max_attempts,
-            experiment_mode = experiment_mode,
-            random_seed     = random_seed,
-        )
-        orch   = Orchestrator(config=cfg)
-        result = orch.run(
-            csv_path     = tmp_path,
-            target       = target,
-            db_path      = config.DB_PATH,
-            user_id      = current_user["id"],
-        )
-    finally:
-        os.unlink(tmp_path)
+    # Kayıt dosya yolunu tuttuğu için dosya kalıcı saklanır; geçici dosya kaydı bozardı.
+    path, _digest, original = persist_upload(file)
+    _validate_upload(path)
+    cfg    = OrchestratorConfig(
+        max_attempts    = max_attempts,
+        experiment_mode = experiment_mode,
+        random_seed     = random_seed,
+    )
+    orch   = Orchestrator(config=cfg)
+    result = orch.run(
+        csv_path     = path,
+        target       = target,
+        db_path      = config.DB_PATH,
+        user_id      = current_user["id"],
+        dataset_name = original,
+    )
 
     return RunResponse(
         status              = result.status,
@@ -308,8 +303,9 @@ def persist_upload(file: UploadFile) -> tuple[str, str, str]:
     suffix = os.path.splitext(original)[1].lower() or ".csv"
     if suffix not in (".csv", ".txt"):
         raise HTTPException(status_code=422, detail="Yalnızca CSV dosyaları desteklenir.")
-    data = file.file.read()
-    if len(data) > 50 * 1024 * 1024:
+    limit = 50 * 1024 * 1024
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
         raise HTTPException(status_code=413, detail="Dosya 50 MB sınırını aşıyor.")
     if not data.strip():
         raise HTTPException(status_code=422, detail="Dosya boş.")
@@ -351,10 +347,10 @@ def run_analysis_async(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Geçersiz experiment_mode. Geçerli değerler: {sorted(_VALID_MODES)}",
         )
-    if not (1 <= max_attempts <= 10):
+    if not (1 <= max_attempts <= 5):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="max_attempts 1 ile 10 arasında olmalıdır.",
+            detail="max_attempts 1 ile 5 arasında olmalıdır.",
         )
     if task_type not in (None, "", "classification", "regression"):
         raise HTTPException(status_code=422, detail="task_type classification veya regression olmalıdır.")
@@ -390,8 +386,8 @@ def start_workflow(
     - `query` verilirse Research Agent veri setini keşfeder, doğrular ve kaydeder.
     - `dataset_id` verilirse kayıtlı veri seti (internet araması gerekmeden) kullanılır.
     - `experiment_mode="ALL"` aynı veri seti/hedef/tohum ile A, B, C, D'yi sırayla çalıştırır.
-    - `llm_mode="deterministic"` gerçek LLM yerine açıkça etiketlenmiş deterministik
-      aday listesini kullanır (sağlayıcı erişilemezse demo dayanıklılığı için).
+    - `llm_mode="deterministic"` gerçek LLM yerine açıkça etiketlenmiş kural tabanlı
+      geri bildirim politikasını kullanır (sağlayıcı erişilemezse demo dayanıklılığı için).
 
     Aynı kullanıcı aynı isteği 15 sn içinde tekrar gönderirse yeni iş açılmaz;
     çalışan işin kimliği döner (çift gönderim koruması).
@@ -405,7 +401,8 @@ def start_workflow(
         row = conn.execute(
             "SELECT id, download_status, default_target FROM datasets WHERE id = ?", (body.dataset_id,)
         ).fetchone()
-        if row is None:
+        # Erişim yoksa, var olmayan kayıtla aynı yanıt döner.
+        if row is None or not can_access_dataset(conn, current_user["id"], body.dataset_id):
             raise HTTPException(status_code=404, detail=f"Veri seti bulunamadı: id={body.dataset_id}")
         if row["download_status"] != "ready":
             raise HTTPException(status_code=422, detail="Veri seti analiz için hazır değil.")

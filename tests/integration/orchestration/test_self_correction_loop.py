@@ -229,6 +229,7 @@ class _FakeResearch:
         self.emit("research", "dataset_selected", "seçildi", {"dataset_id": self.dataset_id})
         ok = self.status == "success"
         return SimpleNamespace(
+            dataset_name="sahte_kaynak",
             status=self.status, dataset_id=self.dataset_id if ok else None, suggested_target="target",
             intent={"task_type": "classification"}, llm_calls_used=0, all_candidates=[],
             error=None if ok else "kaynak erişilemiyor", failure_reason=None if ok else "source_error",

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -22,7 +23,8 @@ from pydantic import BaseModel
 
 import src.config as config
 from src.agents.research_agent import ResearchAgent
-from src.api.dependencies import get_current_user
+from src.api.dependencies import get_current_user, get_db
+from src.datasets.access import grant_dataset_access
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +144,7 @@ def _research_dir() -> str:
 def find_dataset(
     request:      ResearchRequest,
     current_user: dict = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
 ):
     """
     Doğal dil sorgusuna göre uygun veri seti keşfeder.
@@ -175,6 +178,8 @@ def find_dataset(
             detail=_AGENT_ERROR,
         )
 
+    if result.dataset_id:
+        grant_dataset_access(conn, current_user["id"], result.dataset_id, result.dataset_name)
     return _to_response(result, request.llm_mode)
 
 
@@ -206,6 +211,7 @@ def search_candidates(
 def register_candidate(
     request:      RegisterCandidateRequest,
     current_user: dict = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
 ):
     """
     Kullanıcının seçtiği adayı izin listeli sağlayıcıdan güvenli biçimde
@@ -218,4 +224,6 @@ def register_candidate(
         request.source, request.source_id, config.DB_PATH,
         name=request.name, intent=request.intent,
     )
+    if result.dataset_id:
+        grant_dataset_access(conn, current_user["id"], result.dataset_id, result.dataset_name)
     return _to_response(result, "manual")

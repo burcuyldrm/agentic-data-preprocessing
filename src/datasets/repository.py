@@ -3,6 +3,7 @@ Veri seti ve profil kayıt işlemleri — datasets ve dataset_profiles tablolar�
 """
 
 import json
+import os
 import sqlite3
 
 from src.core.utils import utc_now as _utc_now
@@ -22,10 +23,21 @@ def save_dataset(conn: sqlite3.Connection, dataset_info: dict) -> int:
     file_hash = dataset_info["file_hash"]
 
     row = conn.execute(
-        "SELECT id FROM datasets WHERE file_hash = ?",
+        "SELECT id, source, file_path FROM datasets WHERE file_hash = ?",
         (file_hash,),
     ).fetchone()
     if row:
+        # Kayıtlı dosya kaybolduysa aynı içerikli yeni dosyaya bağlanır.
+        if (
+            row["source"] == "upload"
+            and not os.path.isfile(row["file_path"])
+            and os.path.isfile(dataset_info["file_path"])
+        ):
+            conn.execute(
+                "UPDATE datasets SET file_path = ? WHERE id = ?",
+                (dataset_info["file_path"], row["id"]),
+            )
+            conn.commit()
         return row["id"]
 
     cursor = conn.execute(
