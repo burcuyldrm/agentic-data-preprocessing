@@ -29,7 +29,11 @@ def hash_password(plain: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     """Düz metin parola ile hash'i karşılaştırır."""
-    return bcrypt.checkpw(plain.encode(), hashed.encode())
+    try:
+        return bcrypt.checkpw(plain.encode(), hashed.encode())
+    except ValueError:
+        # 72 baytı aşan parola veya bcrypt olmayan hash (sistem kullanıcısı: "N/A").
+        return False
 
 
 # ---------------------------------------------------------------------------

@@ -9,11 +9,12 @@ Endpoint'ler:
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, field_validator
 
 from src.auth import create_access_token, hash_password, verify_password
 from src.api.dependencies import get_current_user, get_db
+from src.api.rate_limit import limiter, reserve_login_attempt
 from src.memory import _utc_now
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -32,6 +33,9 @@ class RegisterRequest(BaseModel):
     def password_min_length(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("Parola en az 8 karakter olmalıdır.")
+        # bcrypt 5.x 72 baytı aşan parolada hata verir.
+        if len(v.encode()) > 72:
+            raise ValueError("Parola en fazla 72 bayt olabilir.")
         return v
 
 
@@ -96,11 +100,17 @@ def register(body: RegisterRequest, conn: sqlite3.Connection = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, conn: sqlite3.Connection = Depends(get_db)):
+def login(
+    body: LoginRequest,
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+):
     """
     Kullanıcı girişi. Doğru kimlik bilgileriyle JWT access token döner.
     Yanlış parola veya bilinmeyen e-posta → HTTP 401.
+    Aynı e-posta için çok sayıda başarısız deneme → HTTP 429 + Retry-After.
     """
+    attempt_key = reserve_login_attempt(request, body.email)
     row = conn.execute(
         "SELECT id, email, password_hash FROM users WHERE email = ?",
         (body.email,),
@@ -113,6 +123,8 @@ def login(body: LoginRequest, conn: sqlite3.Connection = Depends(get_db)):
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if attempt_key:
+        limiter.refund(attempt_key)
     token = create_access_token(user_id=row["id"], email=row["email"])
     return TokenResponse(access_token=token)
 

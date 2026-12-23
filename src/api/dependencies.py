@@ -5,7 +5,7 @@ FastAPI bağımlılıkları (Depends):
 """
 
 import sqlite3
-from typing import Generator
+from typing import Generator, Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -15,7 +15,8 @@ import src.config as config
 from src.auth import decode_access_token
 from src.memory import init_db
 
-_security = HTTPBearer()
+# auto_error=False: HTTPBearer eksik token için 403 döner; FR-01 401 ister.
+_security = HTTPBearer(auto_error=False)
 
 
 def get_db() -> Generator[sqlite3.Connection, None, None]:
@@ -31,7 +32,7 @@ def get_db() -> Generator[sqlite3.Connection, None, None]:
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_security),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_security),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     """
@@ -41,6 +42,12 @@ def get_current_user(
     - Token süresi dolmuşsa             → HTTP 403
     - Kullanıcı veritabanında yoksa     → HTTP 401
     """
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Kimlik doğrulaması gerekli.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     token = credentials.credentials
 
     try:

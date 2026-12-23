@@ -99,11 +99,11 @@ def _poll_status(client, job_id: str, timeout: float = 60.0, interval: float = 0
 class TestAuthGuard:
     def test_run_async_no_token(self, client):
         resp = client.post("/analysis/run-async", files={"file": ("d.csv", b"a,b\n1,2")}, data={"target": "b"})
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_status_no_token(self, client):
         resp = client.get("/analysis/status/nonexistent-id")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
 
 # ---------------------------------------------------------------------------
