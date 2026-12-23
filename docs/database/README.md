@@ -38,7 +38,7 @@ analysis_runs (1) ────── (0..1) analysis_reports
 | `users` | Kimlik doğrulaması yapan kullanıcı hesapları |
 | `datasets` | Veri seti meta verisi; içerik dosya sisteminde |
 | `dataset_access` | Yüklenen veri setlerine erişimi olan kullanıcılar ve kendi dosya adları |
-| `dataset_profiles` | Veri seti özellik profili; benzerlik aramasında kullanılır |
+| `dataset_profiles` | Veri setinin ilk analizindeki profil. API'den döndürülmez; Mod D benzerliği `memory_experiences` kayıtlarını kullanır |
 | `analysis_runs` | Her analiz isteğinin kaydı; deney modu ve deneme sınırını içerir |
 | `preprocessing_strategies` | Global strateji kataloğu; tekrarlayan stratejileri önler |
 | `evaluation_attempts` | Her değerlendirme denemesinin ayrıntılı kaydı |

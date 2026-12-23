@@ -33,6 +33,8 @@ Sistemi çalıştırmak için önce [kurulum kılavuzunu](kurulum.md) izleyin.
    - **Ara ve adayı ben seçeyim:** Boyut, hedef, kaynak ve lisans bilgileriyle listelenen adaylardan siz seçersiniz.
 3. İsterseniz satır ve özellik sayısı sınırı koyun.
 
+Tam otonom seçim, hedef sütunu bilinmeyen adayları atlar. Böyle bir seti kullanmak isterseniz adayı kendiniz seçip hedefi belirleyin.
+
 LLM kullanılmadığında arama terimleri küçük bir Türkçe–İngilizce sözlükle çıkarılır. Sonuç alamazsanız konunun İngilizcesini de yazın.
 
 ### Kendi veriniz
@@ -52,7 +54,7 @@ CSV kuralları: 10–50.000 satır, en az 2 sütun, en fazla 50 MB. Yüklediğin
 | Rastgele tohum | Aynı veri ve tohum deterministik modda aynı sonucu verir |
 | LLM modu | **Deterministik:** LLM kullanılmaz, ücretsizdir. **LLM (yapılandırılmış sağlayıcı):** `.env` içindeki sağlayıcı kullanılır, ücretli olabilir |
 
-> Mod C ve D adlarında "LLM" geçse de bu, LLM'in gerçekten kullanıldığı anlamına gelmez. Her denemenin **karar kaynağına** ve sağlayıcı çağrısı sayısına bakın.
+> Mod C ve D, LLM'in kullanıldığı anlamına gelmez. Her denemenin **karar kaynağına** ve sağlayıcı çağrısı sayısına bakın.
 
 ## 4. Analizi izleme
 
@@ -66,9 +68,17 @@ Analiz başlayınca **Ajan Çalışma Alanı** açılır ve kendiliğinden günc
 | Çapraz doğrulama | Strateji seçiminde kullanılan skor |
 | Held-out test | Baştan ayrılan %20'lik bölümde, seçim bittikten sonra bir kez ölçülen skor |
 | Deneme geçmişi | Başarısız ve reddedilenler dahil bütün denemeler |
+| Veri kaynağı | Verinin geldiği yer, kaynak bağlantısı ve [lisansı](#veri-setinin-lisansı) |
 | Deneyim belleği | Mod D'de benzer deneyim bulunup bulunmadığı |
 
 Sınıflandırmada makro-F1 ve balanced accuracy için **yüksek**, regresyonda RMSE ve MAE için **düşük** değer iyidir. Raporu CSV veya JSON olarak indirebilirsiniz.
+
+### Veri setinin lisansı
+
+Lisans; aday listesinde, veri seti ekranlarında ve raporda gösterilir. OpenML veya UCI ne bildirdiyse o yazılır, yanında lisansın okunduğu adrese bağlantı bulunur.
+
+- **"kaynağın beyanı"**, hukuki bir doğrulama **değildir**. Veriyi yayımlamadan veya ticari amaçla kullanmadan önce kaynak sayfasını okuyun.
+- **"Bilinmiyor / doğrulanmadı"**, kaynağın lisans bildirmediğini veya dosyayı sizin yüklediğinizi gösterir. Sistem tahmin yürütmez.
 
 ### Karar kaynakları
 
@@ -108,4 +118,4 @@ Sınıflandırmada makro-F1 ve balanced accuracy için **yüksek**, regresyonda 
 
 - Ham veri LLM sağlayıcısına gönderilmez. LLM modunda yalnızca sayısal profil özeti, deneme geçmişi ve skorlar; aramada ise isteğiniz ve adayların üst verisi gönderilir.
 - Deneyim belleği kullanıcılar arasında ortaktır, fakat başkasının dosya adı, dosya özeti ve hata iletisi gösterilmez.
-- Aynı içeriği yükleyen iki kullanıcı ortak profil kaydını paylaşır. İkincisi, ilkinin seçtiği hedef sütunu görebilir.
+- Aynı içeriği yükleyen iki kullanıcı birbirinin dosya adını, profilini veya seçtiği hedef sütunu görmez.

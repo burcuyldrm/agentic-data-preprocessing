@@ -55,6 +55,7 @@ flowchart LR
 
 - LLM akışı yönetmez, kod üretmez ve skor hesaplamaz. Yalnızca izin listesindeki değerlerden oluşan bir JSON strateji önerir.
 - Ham satırlar gönderilmez; eğitim profilinin özeti, CV geçmişi ve kısıtlar gönderilir.
+- Geçici hatalar (zaman aşımı, bağlantı, 429, 5xx) artan beklemeyle yinelenir; her girişim bütçeden düşülür. 400 ve 404 yinelenmez. Araştırma aşaması, yeniden denemeler dahil en fazla 4 çağrı kullanır.
 - Geçersiz çıktı bir kez düzeltme notuyla yinelenir. Yine geçersizse ya da sağlayıcı yanıt vermezse, yedek açıksa kural tabanlı istemci devreye girer.
 - Kimlik doğrulama hatasında ve bütçe bittiğinde yedeğe geçilmez.
 - Deterministik modda LLM yoktur. Kullanılan `rule_based_feedback` politikası bir LLM **değildir**. `stub` ise geri bildirimi hiç kullanmayan sabit bir listedir.
@@ -110,7 +111,7 @@ flowchart TD
 | İş akışının süresi | 900 sn (`WORKFLOW_DEADLINE_SECONDS`) | `time_limit_reached` |
 | Sağlayıcı çağrısı | Çalıştırma başına 15, araştırma dahil | `llm_call_limit_reached` |
 
-Süre denemeler arasında denetlenir; başlamış bir deneme yarıda kesilmez. Yinelenen bir öneri değerlendirilmez ama bir deneme hakkı tüketir. `ALL` işinde 15 çağrı sınırı her mod için ayrı uygulandığından toplam 15'i aşabilir.
+Süre denemeler arasında denetlenir; başlamış bir deneme yarıda kesilmez. Daha önce denenen ya da bu veri setinde aynı hatta karşılık gelen bir öneri (örneğin eksik değer yokken yalnızca doldurma yönteminin değişmesi) değerlendirilmez, ama bir deneme hakkı tüketir. `ALL` işinde 15 çağrı sınırı her mod için ayrı uygulandığından toplam 15'i aşabilir.
 
 ### Strateji uzayı
 
@@ -149,6 +150,20 @@ flowchart LR
 - Test skorları yalnızca `analysis_reports` tablosuna yazılır; belleğe ve strateji istemcisine gitmez.
 - Bellek sorgusu aynı veri setini hem kimliğiyle hem içerik özetiyle dışlar.
 - Kanıt: `tests/integration/orchestration/test_data_leakage.py`.
+
+### Lisans bilgisinin akışı
+
+```mermaid
+flowchart LR
+    OM[OpenML<br/>licence alanı] --> C[Aday]
+    UC[UCI<br/>veri seti sayfası] --> C
+    C --> D[(datasets<br/>license, license_status,<br/>license_source, source_url)]
+    UP[Kullanıcı yüklemesi] -->|her zaman unknown| D
+    D --> A["/results, /analysis/runs, /datasets"]
+    A --> R[Rapor ve veri seti ekranları]
+```
+
+`known`, kaynağın lisans bildirdiği anlamına gelir; hukuki doğrulama değildir. Kaynak bildirmediyse veya okunamadıysa değer `unknown` kalır, tahmin üretilmez. İstemcinin gönderdiği lisans yok sayılır. Kanıt: `tests/integration/api/test_dataset_license.py`.
 
 ## 4. Deneyim belleği
 
@@ -189,6 +204,7 @@ Sütunlarıyla tam diyagram: [er-diagram.mmd](database/er-diagram.mmd). Alan aç
 ## 6. Güvenlik
 
 - Parolalar bcrypt ile saklanır. API, 30 dakika geçerli HS256 JWT kullanır; JWT tarayıcıya verilmez, Laravel oturumunda kalır.
+- İstek sınırları backend'de kullanıcı, IP ve e-posta; Laravel'de kullanıcı ve uç başına uygulanır.
 - Yüklenen veri setleri yalnızca yükleyen kullanıcıya açıktır. Başkasının kaydı ile var olmayan kayıt aynı 404 yanıtını verir.
 - İndirme yalnızca HTTPS ve dört alan adıyla sınırlıdır. Özel IP'ler engellenir, her yönlendirme yeniden denetlenir.
 
@@ -200,4 +216,4 @@ Ayrıntılar: [güvenlik test sonuçları](guvenlik-test-sonuclari.md).
 - **Yeniden başlatma:** Süren ve bekleyen işler kaybolur, kullanıcı yeniden başlatmalıdır.
 - **SQLite:** Tek yazar kilidi vardır. Kod WAL modunu açmaz, kilit için 30 saniyeye kadar bekler.
 - **OpenAI uyumlu sağlayıcı:** Yalnızca strateji önerir. LLM destekli arama Gemini'ye özeldir.
-- **Gerçek LLM ile strateji üretimi** uçtan uca doğrulanmadı.
+- **Bellek geri çağırması:** Profil benzerliği, bir stratejinin yeni veride işe yarayacağını güvenilir biçimde göstermiyor ([tanı](deneyler/tani_h1_h2.md)).

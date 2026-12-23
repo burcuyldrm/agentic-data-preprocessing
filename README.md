@@ -4,15 +4,15 @@
 
 Sistem, bir analiz problemine uygun açık veri setini bulur (veya yüklenen CSV'yi alır), veriyi profiller, önceden tanımlı ön işleme stratejilerini çapraz doğrulamayla dener ve sonucu raporlar. Web arayüzü Laravel, API FastAPI, deney ve bellek kayıtları SQLite üzerindedir.
 
-## Proje durumu (23 Aralık 2026)
+## Proje durumu (24 Aralık 2026)
 
 | Konu | Durum |
 |---|---|
-| Uçtan uca akış (arama veya yükleme → analiz → rapor) | Deterministik modda çalışıyor |
-| A/B/C/D deneyi, `rule_based` kolu (**LLM değildir**) | 200/200 koşu tamamlandı; H1 ve H2 desteklenmedi ([sonuçlar](docs/deneyler/sonuclar.md)) |
-| Gerçek LLM (Gemini) | Veri seti arama doğrulandı. Strateji üretimi doğrulanamadı, Gemini deney kolu koşulmadı |
+| Uçtan uca akış (arama veya yükleme → analiz → rapor) | Çalışıyor; Docker üzerinde gerçek Laravel + FastAPI ile sınandı ([QA-02](docs/gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02)) |
+| A/B/C/D deneyi, `rule_based` kolu (**LLM değildir**) | 200/200 koşu tamamlandı; **H1 ve H2 desteklenmedi** ([sonuçlar](docs/deneyler/sonuclar.md)). Hata düzeltmesinden sonraki [v2 koşusu](docs/deneyler/sonuclar_rule_based_v2.md) kararı değiştirmedi |
+| Gerçek LLM (Gemini) | Veri seti arama ve strateji üretimi doğrulandı. A/B/C/D deney kolu: `[SONUÇ BEKLENİYOR: Gemini kolu]` |
 | Yük testi (NFR-03) | [Nihai ölçüm bekleniyor](docs/yuk-testi-sonuclari.md) |
-| Uçtan uca kalite testi (QA-02) | Sonuç bekleniyor |
+| CI (GitHub Actions) | Backend, frontend ve Docker işleri geçti |
 | Demo videosu, final sunumu, internette canlı ortam | Yok |
 
 Gereksinim bazında kanıtlar: [gereksinim izlenebilirliği](docs/gereksinim-izlenebilirlik.md).
@@ -31,7 +31,7 @@ Performans geri bildirimi ve deneyim belleği, sabit bir deneme bütçesi altın
 - **H1:** C, birincil ölçütte A'dan ve B'den daha başarılıdır.
 - **H2:** D, aynı bütçeyle C'ye benzer veya daha yüksek başarıya daha az denemeyle ulaşır.
 
-Veri setleri, tohumlar, ölçütler ve karar kuralları [deney protokolündedir](docs/deneyler/protokol.md).
+Veri setleri, tohumlar, ölçütler ve karar kuralları [deney protokolündedir](docs/deneyler/protokol.md). Hipotezlerin neden desteklenmediği [keşifsel tanı analizinde](docs/deneyler/tani_h1_h2.md) incelenir.
 
 ## Mimari
 
@@ -65,7 +65,7 @@ Arayüz <http://localhost:8090>, API belgeleri <http://localhost:8000/docs> adre
 
 ### Yerel
 
-Gerekenler: Python 3.12, **PHP ≥ 8.4.1**, Composer 2, Node.js 20.19+ veya 22.12+.
+Gerekenler: Python 3.12, **PHP ≥ 8.4.1**, Composer 2, Node.js 20.19+ veya 22.12+. Docker ve CI PHP 8.4 kullanır, bu yüzden Docker kurulumunda ayrıca PHP gerekmez.
 
 ```bash
 python3.12 -m venv .venv
@@ -75,7 +75,7 @@ cp .env.example .env
 uvicorn src.api.main:app --port 8000
 ```
 
-Arayüz ayrı bir terminalde kurulur. Adımların tamamı: [kurulum kılavuzu](docs/kurulum.md).
+Arayüz ayrı bir terminalde kurulur. Adımların tamamı: [kurulum kılavuzu](docs/kurulum.md). Depoyu güncelledikten sonra bağımlılıkları da [yenileyin](docs/kurulum.md#4-güncelleme).
 
 ## Ortam değişkenleri
 
@@ -91,6 +91,7 @@ Uygulama hiçbir değişken ayarlanmadan, ücretli çağrı yapmadan çalışır
 | `LLM_PROVIDER` | `stub` | `stub`, `rule_based`, `openai` veya `gemini` |
 | `LLM_API_KEY` | — | `openai` ve `gemini` için zorunlu |
 | `LLM_MODEL` | Sağlayıcıya göre | OpenAI için `gpt-4o-mini`, Gemini için `models/gemini-3.5-flash` |
+| `LLM_MAX_RETRIES` | `2` | Geçici sağlayıcı hatalarında yeniden deneme. Gemini için `4` önerilir; `0` iken tek bir 503 analizi başarısız kılabilir |
 | `LLM_FALLBACK_ENABLED` | `true` | Yeniden denemeler tükenince kural tabanlı istemciye geçer |
 
 ### Strateji kaynakları
@@ -105,7 +106,7 @@ Arayüzdeki "Deterministik" seçeneği, `.env` ne olursa olsun `rule_based` poli
 
 ### Çağrı bütçesi
 
-Bir çalıştırma en fazla 15 gerçek sağlayıcı isteği yapar. Araştırma aşamasının istekleri (en fazla 2) bu bütçeden düşülür. Bütçe biterse döngü `llm_call_limit_reached` ile sonlanır. "Tümü" (`ALL`) seçeneğinde sınır iş için değil, her mod için ayrı uygulanır.
+Bir çalıştırma en fazla 15 gerçek sağlayıcı isteği yapar. Araştırma aşamasının istekleri (yeniden denemeler dahil en fazla 4) bu bütçeden düşülür. Bütçe biterse döngü `llm_call_limit_reached` ile sonlanır. "Tümü" (`ALL`) seçeneğinde sınır iş için değil, her mod için ayrı uygulanır.
 
 ## Test
 
@@ -120,13 +121,14 @@ php artisan test
 vendor/bin/pint --test
 ```
 
-Son durum: **1000 backend testi** (957 uygulama + 43 deney altyapısı) ve **73 frontend testi** geçti. Deney testleri `requirements-experiments.txt` olmadan başarısız olur; yalnızca uygulama testleri için `--ignore=tests/unit/experiments` ekleyin.
+Son durum: backend `[SON TEST KOŞUSU BEKLENİYOR]`, frontend `[SON TEST KOŞUSU BEKLENİYOR]`. Deney testleri `requirements-experiments.txt` olmadan başarısız olur; yalnızca uygulama testleri için `--ignore=tests/unit/experiments` ekleyin.
 
 | Konum | İçerik |
 |---|---|
 | `tests/unit/` | Birim testleri |
 | `tests/integration/` | API, orkestrasyon, bellek ve LLM entegrasyonu; dış servisler taklit edilir |
 | `-m network` | OpenML/UCI'ye gerçekten bağlanan 5 test; elle çalıştırılır |
+| `tests/e2e/` | Çalışan backend ve arayüzle [tarayıcı ve canlı API testleri](tests/e2e/README.md); normal koşuya dahil değildir |
 | `tests/load/` | [Yük ve süre ölçümü](docs/yuk-testi-sonuclari.md) |
 | `frontend/tests/` | Arayüz testleri; FastAPI taklit edilir |
 
@@ -136,7 +138,7 @@ Son durum: **1000 backend testi** (957 uygulama + 43 deney altyapısı) ve **73 
 
 ```bash
 pip install -r requirements-experiments.txt
-python -m experiments.download_datasets
+python -m experiments.download_datasets      # veri setleri depoda yoktur; indirir ve SHA-256 doğrular
 python -m experiments.run_grid --client rule_based
 python -m experiments.analyze experiments/results/rule_based
 ```
@@ -161,7 +163,7 @@ Ayrıntılar: [deney koşucusu](experiments/README.md), [EDA ve ilk baseline def
 | [API](docs/api.md) | Uç noktalar, hata biçimi, örnekler |
 | [Veritabanı](docs/database/README.md) · [Veri sözlüğü](docs/database/data-dictionary.md) | Şema ve alanlar |
 | [Teknoloji yığını](docs/technology-stack.md) | Sürümler ve kararlar |
-| [Deney protokolü](docs/deneyler/protokol.md) · [Sonuçlar](docs/deneyler/sonuclar.md) | A/B/C/D karşılaştırması |
+| [Deney protokolü](docs/deneyler/protokol.md) · [Sonuçlar (v1, birincil)](docs/deneyler/sonuclar.md) · [v2](docs/deneyler/sonuclar_rule_based_v2.md) · [Tanı](docs/deneyler/tani_h1_h2.md) | A/B/C/D karşılaştırması |
 | [Güvenlik](docs/guvenlik-test-sonuclari.md) · [Yük testi](docs/yuk-testi-sonuclari.md) | Test kayıtları |
 | [Gereksinim izlenebilirliği](docs/gereksinim-izlenebilirlik.md) | İP, FR ve NFR durumu |
 | [Final rapor taslağı](docs/final-rapor-taslagi.md) · [Makale taslağı](docs/makale-taslagi.md) | Akademik teslim |

@@ -53,6 +53,7 @@ Ayarlar depo kökündeki isteğe bağlı `.env` dosyasından okunur (`cp .env.ex
 | `APP_KEY` | İlk açılışta üretilir | Laravel şifreleme anahtarı |
 | `LLM_PROVIDER` | `stub` | `stub`, `rule_based`, `openai` veya `gemini` |
 | `LLM_API_KEY` | Yok | Yalnızca gerçek sağlayıcı için |
+| `LLM_MAX_RETRIES` | `2` | Geçici sağlayıcı hatasında yeniden deneme; Gemini için `4` önerilir |
 
 `.env` içindeki diğer backend değişkenleri de backend'e aktarılır. `DB_PATH`, `UPLOAD_DIR` ve `RESEARCH_STORAGE_DIR` ise Compose tarafından her zaman volume yollarına ayarlanır.
 
@@ -84,6 +85,22 @@ docker compose start backend
 - **`env_file` biçim hatası:** Compose sürümünüz 2.24'ten eskidir.
 
 ## Doğrulama kaydı
+
+### Son kod (`eacd2b2`)
+
+| Denetim | Sonuç |
+|---|---|
+| Boş volume ile tek komutta kurulum | 2 dakika 37 saniye |
+| İki servisin sağlık denetimi | Başarılı |
+| Kapsayıcı kullanıcısı | uid 10001 (root değil) |
+| PHP sürümü | 8.4.29 |
+| İmajda `.env` veya anahtar | Bulunmadı |
+| `down` + `up` sonrası veriler | Korundu |
+| Gerçek arayüz ve API ile uçtan uca testler | Geçti ([QA-02](gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02)) |
+
+CI'daki Docker işi de (derleme, başlatma, sağlık denetimi) geçti.
+
+### İlk kayıt
 
 23 Aralık 2026, Docker 29.6.1, arm64. Depo dosyalarının boş bir dizine alınmış kopyasıyla ve `--no-cache` derlemeyle yapıldı. Makinede başka projeler çalıştığı için `docker system prune` çalıştırılmadı ve portlar 18000/18090 olarak ayarlandı.
 

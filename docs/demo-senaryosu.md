@@ -14,6 +14,8 @@ Akış, girişten rapora kadar gerçek sistemi ve gerçek UCI/OpenML verisini ku
    python -m experiments.download_datasets
    ```
 
+   CSV dosyaları depoda bulunmaz, bu adım zorunludur.
+
 3. `experiments/data/` içindeki `auto_mpg.csv` ve `abalone.csv` dosyalarını hazır tutun. İkisi de UCI kaynaklı, CC BY 4.0 lisanslıdır.
 4. Bir hesapla `auto_mpg.csv` dosyasını yükleyip hedef `mpg`, **Mod C**, **Deterministik** ile bir kez analiz edin. Bu, bellekte bir deneyim bırakır.
 
@@ -22,13 +24,13 @@ Akış, girişten rapora kadar gerçek sistemi ve gerçek UCI/OpenML verisini ku
 | Süre | Ekran | Yapılacak | Anlatılacak |
 |---|---|---|---|
 | 0:00–0:30 | Kayıt Ol / giriş | Yeni hesap açın | Problem: her veriye aynı ön işleme uymaz |
-| 0:30–1:15 | Veri Seti Keşif | LLM modunu **Deterministik** yapın, "Şarap kalitesi (wine quality) sınıflandırma veri seti bul" yazıp arayın | Adaylarda boyut, hedef, kaynak, lisans var. İndirme yalnızca izin verilen kaynaklardan yapılır |
+| 0:30–1:15 | Veri Seti Keşif | LLM modunu **Deterministik** yapın, "Şarap kalitesi (wine quality) sınıflandırma veri seti bul" yazıp arayın | Adaylarda boyut, hedef, kaynak ve kaynağın bildirdiği lisans var. İndirme yalnızca izin verilen kaynaklardan yapılır |
 | 1:15–1:45 | Yeni Analiz | `abalone.csv` yükleyin, hedef `Rings` | Dosya önce doğrulanır, sonra saklanır |
 | 1:45–2:00 | Yeni Analiz | **A/B/C/D** seçeneği, tohum 42, **Deterministik** | Dört yöntem aynı bölmeyi kullanır |
 | 2:00–3:00 | Ajan Çalışma Alanı | Olayları ve denemeleri gösterin | %20 test ayrılır. Mod D, `auto_mpg` deneyimini bulur |
-| 3:00–4:00 | Rapor | Strateji, gerekçe, deneme geçmişi, test skoru; CSV dışa aktarma | Test skoru seçimden sonra bir kez ölçülür. Sağlayıcı çağrısı 0'dır |
+| 3:00–4:00 | Rapor | Strateji, gerekçe, deneme geçmişi, test skoru; veri kaynağı; CSV dışa aktarma | Test skoru seçimden sonra bir kez ölçülür. Sağlayıcı çağrısı 0'dır |
 | 4:00–4:30 | Deney Karşılaştırması ve Deneyim Belleği | Dört modu yan yana gösterin | Tek veri seti kanıt değildir |
-| 4:30–5:00 | [Deney sonuçları](deneyler/sonuclar.md) | Özet tabloyu açın | 200 koşuda H1 ve H2 desteklenmedi; bu kolda LLM yoktu |
+| 4:30–5:00 | [Deney sonuçları](deneyler/sonuclar.md) | Özet tabloyu açın | 200 koşuda H1 ve H2 desteklenmedi, hata düzeltmesinden sonra da değişmedi; bu kolda LLM yoktu |
 
 ## Yedek planlar
 
@@ -42,7 +44,11 @@ Akış, girişten rapora kadar gerçek sistemi ve gerçek UCI/OpenML verisini ku
 
 ## Prova kaydı
 
-23 Aralık 2026'da bu akış, Laravel arayüzüne HTTP istekleri gönderen bir betikle denendi. **Tarayıcıda elle prova yapılmadı, süreler ekran başında ölçülmedi.**
+Girişten rapora kadar olan yolculuk, Docker'da çalışan son kodla otomatik Chromium testinde geçti: 375 ve 1280 piksel genişlikte 90/90 denetim. Gerçek OpenML aramasından rapora kadar olan yol ayrıca 20/20 geçti ([ayrıntı](gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02)).
+
+**Bu senaryonun kendisi bir kişi tarafından ekran başında prova edilmedi, 5 dakikalık süre ölçülmedi.**
+
+Aşağıdaki tablo, 23 Aralık 2026'da önceki kodla, arayüze HTTP istekleri gönderen bir betikle yapılan denemedir:
 
 | Adım | Sonuç |
 |---|---|

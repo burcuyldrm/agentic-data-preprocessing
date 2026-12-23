@@ -3,15 +3,15 @@
 **Başlık:** Deneyim Belleği ve Özdenetim Mekanizmalarına Sahip Çok Ajanlı Otonom Veri Analizi ve Ön İşleme Sistemi
 **Ders:** Yapay Zeka ve Veri Mühendisliği Tasarımı
 **Geliştirici:** Burcu Yıldırım
-**Taslak tarihi:** 23 Aralık 2026
+**Taslak tarihi:** 24 Aralık 2026
 
-> `[SONUÇ BEKLENİYOR: …]` işaretli yerler henüz ölçülmemiştir ve tahminle doldurulmamalıdır.
+> `[SONUÇ BEKLENİYOR: …]` ve `[SON TEST KOŞUSU BEKLENİYOR]` işaretli yerler henüz kesinleşmemiştir ve tahminle doldurulmamalıdır.
 
 ## Özet
 
 Ön işleme yöntemlerinin başarısı veri setine göre değişir. Bu projede, veri setini bulan, profilleyen ve ön işleme stratejisini çapraz doğrulama geri bildirimiyle seçen çok ajanlı bir sistem geliştirildi. İki mekanizma sınandı: performans geri bildirimi ve deneyim belleği. On açık veri seti, beş tohum ve dört yöntemle 200 koşu yapıldı; hepsi tamamlandı. Deneyde strateji önerileri LLM'den değil, kural tabanlı bir politikadan geldi.
 
-Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65, tek aşamalı seçime göre %0,57 iyileşme sağladı. Bu fark önceden yazılan karar kuralını karşılamadı (iki karşılaştırmada da Holm düzeltmeli p = 0,074), **H1 desteklenmedi**. Bellek başarıyı düşürmedi, ancak deneme sayısını da azaltmadı, **H2 desteklenmedi**. Gerçek LLM ile deney yapılmadı.
+Geri bildirimli seçim, sabit ön işlemeye göre ortalama %0,65, tek aşamalı seçime göre %0,57 iyileşme sağladı. Bu fark önceden yazılan karar kuralını karşılamadı (iki karşılaştırmada da Holm düzeltmeli p = 0,074), **H1 desteklenmedi**. Bellek başarıyı düşürmedi, ancak deneme sayısını da azaltmadı, **H2 desteklenmedi**. Sonuçlar görüldükten sonra bulunan bir uygulama hatası düzeltilip 200 koşu yinelendiğinde kararlar değişmedi. Gerçek LLM ile strateji üretimi doğrulandı; LLM'li deney kolunun sonucu bekleniyor.
 
 ## 1. Giriş
 
@@ -32,7 +32,7 @@ Laravel arayüzü FastAPI ile konuşur. Akışı LLM değil, deterministik bir o
 
 | Ajan | Görev | LLM kullanımı |
 |---|---|---|
-| Research | OpenML ve UCI'de arama, sıralama, güvenli indirme | İsteğe bağlı, en fazla 2 çağrı |
+| Research | OpenML ve UCI'de arama, sıralama, güvenli indirme | İsteğe bağlı, yeniden denemeler dahil en fazla 4 çağrı |
 | Analysis & Preprocessing | Bölme, eğitim profili, strateji uygulanabilirliği | Yok |
 | Evaluation & Self-Correction | CV sonucunu değerlendirme, geri bildirim | Strateji önerisi isteğe bağlı |
 
@@ -44,6 +44,10 @@ Laravel arayüzü FastAPI ile konuşur. Akışı LLM değil, deterministik bir o
 - Nadir kategoriler birleştirilmiyor; 50'den fazla kategorili sütun çıkarılıyor.
 - Referansı aşamayan strateji "başarısız" değil, "iyileştirmeyen" sayılıyor.
 - Arayüz prototipi Figma yerine Google Stitch ile hazırlandı.
+
+### 3.2 Lisans bilgisi
+
+Veri setinin lisansı kaynaktan (OpenML üst verisi veya UCI sayfası) alınır, saklanır ve raporda gösterilir. Bildirilmemişse "bilinmiyor / doğrulanmadı" yazılır. Gösterilen lisans kaynağın beyanıdır, hukuki doğrulama değildir.
 
 ## 4. Yöntem
 
@@ -61,9 +65,18 @@ Protokol koşulardan önce yazıldı ve yerel olarak kilitlendi. Bu kilit **önk
 
 **Strateji istemcisi:** Koşulan kol `rule_based_feedback` politikasıdır. En iyi stratejide her adımda bir ayarı değiştirir; iyileştiren değişikliği korur, diğerini geri alır. Bir LLM değildir.
 
+**Sonuçların statüsü:**
+
+| Çalışma | Statü |
+|---|---|
+| v1 ızgarası (kod `e7c6e24`) | **Birincil sonuç.** H1 ve H2 kararı buradan verilir |
+| v2 ızgarası (kod `68e7443`) | Sonuçlar görüldükten sonra yapılan hata düzeltmesinin yeniden koşusu ([ek](deneyler/protokol_v2_ek.md)) |
+| Tanı analizi | Keşifsel; hipotez kanıtı değildir ([belge](deneyler/tani_h1_h2.md)) |
+| Gemini kolu | Ayrı raporlanacak, kural tabanlı kolla birleştirilmeyecek ([ek](deneyler/protokol_gemini.md)) |
+
 ## 5. Bulgular
 
-Bu bölümdeki 5.1–5.3 sayıları [deney sonuçlarından](deneyler/sonuclar.md) alınmıştır.
+5.1–5.3 bölümlerindeki sayılar birincil (v1) [deney sonuçlarındandır](deneyler/sonuclar.md).
 
 ### 5.1 H1: geri bildirimin etkisi
 
@@ -84,7 +97,7 @@ Bu bölümdeki 5.1–5.3 sayıları [deney sonuçlarından](deneyler/sonuclar.md
 | En iyi skora ulaşılan deneme | 2,24 | 2,24 | Azalma yok |
 | Toplam deneme | 3,78 | 3,86 | Azalma yok |
 
-**H2 desteklenmedi.** Bellek 50 koşunun 30'unda benzer kayıt buldu. İstemciye başvuru koşu başına 3,92'den 2,38'e indi. Bu ölçüt karar kuralında yoktu; LLM kullanılsaydı çağrı tasarrufu sağlayıp sağlamayacağı sınanmadı.
+**H2 desteklenmedi.** Bellek 50 koşunun 30'unda benzer kayıt buldu. İstemciye başvuru koşu başına 3,92'den 2,38'e indi. Bu ölçüt karar kuralında yoktu; verimlilik kanıtı sayılmaz.
 
 ![Deneme sayıları](deneyler/figurler/rule_based_deneme_sayisi.png)
 
@@ -94,56 +107,95 @@ Bu bölümdeki 5.1–5.3 sayıları [deney sonuçlarından](deneyler/sonuclar.md
 |---|---|---|
 | Koşuların en az %95'i başarılı | 200/200 | Karşılandı |
 | Veri setlerinin en az yarısında A'ya göre ≥%2 iyileşme | 2/10 | **Karşılanmadı** |
-| ≤5 deneme, ≤10 dakika, ≤15 çağrı | En çok 5 deneme, 173,6 sn, 0 çağrı | Bu kolda karşılandı; LLM çağrısı yapılmadı |
+| ≤5 deneme, ≤10 dakika, ≤15 çağrı | En çok 5 deneme, 173,6 sn (v2: 294,7 sn), 0 çağrı | Bu kolda karşılandı; LLM çağrısı yapılmadı |
 
-**Tekrarlanabilirlik:** Deney, dondurulmuş bir kaynak kopyasıyla koştu. Tohum 123'ün 40 koşusu birleştirilmiş güncel kodla yinelendi; skor, deneme sayısı ve bölme özetlerinde fark çıkmadı.
+**Tekrarlanabilirlik:** Deney, dondurulmuş bir kaynak kopyasıyla koştu. Tohum 123'ün 40 koşusu o günkü birleştirilmiş kodla (v2 düzeltmesinden önce) yinelendi; skor, deneme sayısı ve bölme özetlerinde fark çıkmadı.
 
-### 5.4 Gerçek LLM duman testi
+### 5.4 Hata düzeltmesi sonrası yeniden koşu (v2)
 
-Gemini ile iki deneme yapıldı, toplam 4 sağlayıcı çağrısı kullanıldı. Yeniden deneme ve yedek istemci bilerek kapatıldı.
+v1'de, veri setinde hiçbir etkisi olmayan bazı değişiklikler yeni deneme sayılıyordu (D'de 22, C'de 5 deneme). Hata sonuçlar görüldükten sonra bulundu. Düzeltmenin D lehine sonuç vermesi bekleniyordu ve bu beklenti koşudan önce yazıldı. **Beklenti tutmadı.**
 
-| Deneme | Sonuç |
+| Ölçüt | v1 (birincil) | v2 |
+|---|---|---|
+| C − A | +%0,65 (Holm p = 0,074) | +%0,65 (Holm p = 0,074) |
+| C − B | +%0,57 (Holm p = 0,074) | +%0,57 (Holm p = 0,074) |
+| D − C | −%0,02 | +%0,03 |
+| Toplam deneme, C / D | 3,78 / 3,86 | 3,78 / 3,80 |
+| En iyiye ulaşma, C / D | 2,24 / 2,24 | 2,26 / 2,42 |
+| ≥%2 iyileşen veri seti | 2/10 | 2/10 |
+| H1 ve H2 | Desteklenmedi | Desteklenmedi |
+
+Etkilenmemesi gereken 100 A ve B koşusu iki sürümde birebir aynı çıktı. Ayrıntı: [v2 sonuçları](deneyler/sonuclar_rule_based_v2.md).
+
+### 5.5 Hipotezler neden desteklenmedi? (keşifsel)
+
+Bu analiz sonuçlar görüldükten sonra v1 kayıtları üzerinde yapıldı ve kararları değiştirmez.
+
+**H1:**
+
+- Kazanç payı dardı: katalogdaki en iyi strateji önceden bilinseydi bile CV kazancı ortalama %1,87 olurdu. C bunun yaklaşık yarısını (%0,92) buldu.
+- Rastgele deneme politikaya yakın sonuç verdi: ilk denemeye göre CV kazancı politikada %0,88, rastgele seçimde %0,78. Kazancın büyük bölümü geri bildirimden değil, birden fazla deneme yapmaktan gelmiş olabilir.
+- Seçimi değişen 30 C koşusunun yalnızca 17'si testte de iyileşti.
+
+**H2:**
+
+- 50 koşunun 20'sinde benzer deneyim bulunmadı.
+- Profil benzerliği, stratejilerin yeni veride de işe yarayacağını güvenilir biçimde göstermedi (korelasyon 0,26; 20 çift).
+- Tasarım H2'yi sınamaya elverişli değildi: toplam deneme ölçütünde bellek kusursuz olsa bile ulaşılabilecek en küçük p 0,0625'ti. Bu, H2'nin doğru olduğu anlamına gelmez; D gerçekte de daha az denemedi.
+
+### 5.6 Gerçek LLM doğrulaması
+
+| Çalışma | Sonuç |
 |---|---|
-| 1 | İlk çağrı 503 aldı, iş akışı araştırma aşamasında durdu |
-| 2 | Niyet çıkarma ve aday sıralama gerçek LLM ile çalıştı. `heart-c` (OpenML 49) indirildi, doğrulandı, kaydedildi. Strateji çağrısı sunucu hatası aldı ve analiz `failed` bitti |
+| Duman testi 1 | İlk çağrı 503 aldı, iş akışı araştırma aşamasında durdu |
+| Duman testi 2 | Niyet çıkarma ve aday sıralama gerçek LLM ile çalıştı. `heart-c` (OpenML 49) indirildi, doğrulandı, kaydedildi. Strateji çağrısı sunucu hatası aldı ve analiz `failed` bitti |
+| Strateji hatasının kök nedeni | Gemini'nin geçici 503 (`UNAVAILABLE`) hatası ve yeniden denemenin kapalı (`LLM_MAX_RETRIES=0`) olması |
+| Düzeltme sonrası, `breast-w` | Üç strateji önerisi de LLM'den geldi, yedek istemci kullanılmadı |
+| Pilot (`auto_mpg`, `abalone`; tohum 7) | 8 koşunun 8'i tamamlandı, 16 sağlayıcı çağrısı. Bir geçici 503 yeniden denemeyle aşıldı, yedek kullanılmadı |
 
-Research Agent'ın gerçek LLM ile çalıştığı doğrulandı. **Gerçek LLM ile strateji üretimi doğrulanamadı.** İki deneme de sağlayıcı hatasının uydurma sonuç üretmeden raporlandığını gösterdi.
+Araştırma ve strateji üretiminin gerçek LLM ile **çalıştığı** doğrulandı. Bu, LLM'in daha iyi strateji seçtiğini göstermez; pilot sonuç sayılmaz.
 
-`[SONUÇ BEKLENİYOR: Gemini deney kolu — A/B/C/D karşılaştırması ve maliyet; maliyet onayı gerekiyor]`
+`[SONUÇ BEKLENİYOR: Gemini deney kolu — A/B/C/D karşılaştırması ve maliyet]`
 
-### 5.5 Yazılım testleri
+### 5.7 Yazılım testleri
 
 | Test | Sonuç |
 |---|---|
-| Backend | 1000 test geçti (957 uygulama, 43 deney altyapısı); ağ gerektiren 5 test hariç |
-| Frontend | 73 test geçti |
-| Bandit | Yüksek 0, orta 10, düşük 5 ([değerlendirme](guvenlik-test-sonuclari.md)) |
-| pip-audit | Bilinen açık yok |
-| Docker temiz kurulum | Başarılı ([kayıt](docker-kurulum.md#doğrulama-kaydı)) |
+| Backend | `[SON TEST KOŞUSU BEKLENİYOR]` |
+| Frontend | `[SON TEST KOŞUSU BEKLENİYOR]` |
+| CI (GitHub Actions) | Backend, frontend ve Docker işleri geçti |
+| Bandit | Yüksek 0, orta 11, düşük 6 ([değerlendirme](guvenlik-test-sonuclari.md)) |
+| pip-audit, composer audit, npm audit | Bilinen açık yok |
+| Docker temiz kurulum | Başarılı, boş volume ile 2 dakika 37 saniye ([kayıt](docker-kurulum.md#doğrulama-kaydı)) |
 | 50.000 satırda tam döngü | `[SONUÇ BEKLENİYOR: NFR-03 süre ölçümü]` |
 | 20 eşzamanlı kullanıcı | `[SONUÇ BEKLENİYOR: NFR-03 Locust ölçümü]` |
-| Arayüz–API uçtan uca | `[SONUÇ BEKLENİYOR: QA-02 sonuçları]` |
+| Arayüz–API uçtan uca (QA-02) | Yolculuk 90/90, canlı API 45/45, izolasyon 28/28, XSS 11/11, kuyruk 17/17, arama 20/20, istek sınırı 5/5, ortak sınır 2/2 |
+
+Kuyruk ve arama senaryoları ilk denemede, makine aşırı yüklüyken zaman aşımına uğradı; yük azalınca geçti. Reddedilen deneme ve backend kesintisi senaryoları yalnızca önceki kodda koşuldu. Yalnızca Chromium sınandı. Ayrıntı: [QA-02](gereksinim-izlenebilirlik.md#uçtan-uca-testler-qa-02).
 
 ## 6. Tartışma
 
 Kural tabanlı politika, basit doğrusal modellerde sabit ön işlemeye göre sınırlı ve tutarsız bir kazanç sağladı. Üç veri setindeki kazançların seçilen stratejilerinde çoğunlukla aykırı değer kırpma vardır. Bu gözlem sonradan yapıldı, ayrıca sınanmadı.
 
-Belleğin deneme tasarrufu getirmemesinin olası nedenleri, havuzun küçüklüğü (hedef başına en fazla dört kaynak) ve C'nin zaten ortalama ikinci denemede en iyi skora ulaşmasıdır. Bu açıklamalar sınanmadı. Anlamsız sonuç, etkinin olmadığını da göstermez: on veri setiyle yalnızca büyük etkiler güvenle yakalanabilir.
+Bellek etkisiz değildi, ama etkisinin yönü tutarsızdı: `abalone` setinde en iyiye daha erken ulaştırdı, `vehicle` ve `auto_mpg` setlerinde geciktirdi. Bellekten gelen kötü öneriler erken durdurma hakkını da tüketti. Uygulama hatası bu sonucun nedeni değildir; düzeltmeden sonra da tablo aynı kaldı.
+
+Anlamsız sonuç, etkinin olmadığını da göstermez: on veri setiyle yalnızca büyük etkiler güvenle yakalanabilir.
 
 ## 7. Sınırlılıklar
 
-- Bulgular LLM ajanına genellenemez; politika kural tabanlıdır.
-- Rastgele strateji seçen bir kontrol yoktur. Geri bildirimin katkısı, fazladan deneme yapmanın katkısından ayrılamaz.
+- 5.1–5.5 bulguları LLM ajanına genellenemez; politika kural tabanlıdır.
+- Deneyde rastgele strateji seçen bir kontrol kolu yoktur; tanıdaki rastgele arama yalnızca CV tablosu üzerinde, sonradan yapılmış bir benzetimdir. Geri bildirimin katkısı, fazladan deneme yapmanın katkısından ayrılamaz.
 - C, A ve B'den fazla deneme yapar; H1 eşit bütçeli bir karşılaştırma değildir.
 - On veri seti azdır ve rastgele seçilmemiştir.
 - Süreler paylaşılan makinede ölçüldü; yöntemler süreyle karşılaştırılamaz.
 - Protokol kilidi yereldir, önkayıt değildir.
-- Protokol v1.3 Gemini kolu için 0,7 sıcaklık yazar, kodun varsayılanı 0'dır. Gemini kolu koşulmadan protokol yeni sürümle düzeltilmelidir.
+- v2, sonuçlar görüldükten sonra yapılmış bir düzeltmedir; bağımsız doğrulama sayılmaz.
+- Protokol v1.3 Gemini için 0,7 sıcaklık yazıyordu; Gemini protokol ekinde 0 olarak düzeltildi.
 - Sistem tek backend işçisiyle çalışır; iş kuyruğu yeniden başlatmada kaybolur.
 
 ## 8. Sonuç ve gelecek çalışma
 
-Çalışan, izlenebilir bir sistem ve tekrarlanabilir bir deney altyapısı ortaya çıktı. İki hipotez de bu koşullarda desteklenmedi. Sonraki adımlar: aynı bütçeli rastgele seçim kontrolü, Gemini kolu, daha büyük bellek havuzu ve doğrusal olmayan modeller.
+Çalışan, izlenebilir bir sistem ve tekrarlanabilir bir deney altyapısı ortaya çıktı. İki hipotez de bu koşullarda desteklenmedi. Sonraki adımlar, yeni veri setleri ve yeni bir protokolle: aynı bütçeli rastgele seçim kontrolü, stratejilerin geçmiş performansını da kullanan bir benzerlik ölçüsü, bellek denemelerinin erken durdurma sayacından ayrılması ve doğrusal olmayan modeller.
 
 ## Kaynaklar
 
