@@ -24,6 +24,7 @@ from pydantic import BaseModel
 import src.config as config
 from src.agents.research_agent import ResearchAgent
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import ResearchConstraints
 from src.datasets.access import grant_dataset_access
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ router = APIRouter(prefix="/research", tags=["research"])
 class ResearchRequest(BaseModel):
     query: str
     storage_dir: str = "data/research"
-    constraints: Optional[dict] = None
+    constraints: Optional[ResearchConstraints] = None
     sources: Optional[list[Literal["openml", "uci"]]] = None
     llm_mode: Literal["auto", "deterministic"] = "auto"
 
@@ -85,7 +86,6 @@ class ResearchResponse(BaseModel):
     dataset_name:              Optional[str]   = None
     source:                    Optional[str]   = None
     source_dataset_id:         Optional[str]   = None
-    file_path:                 Optional[str]   = None
     row_count:                 Optional[int]   = None
     column_count:              Optional[int]   = None
     suggested_target:          Optional[str]   = None
@@ -112,10 +112,15 @@ class ResearchResponse(BaseModel):
     llm_mode:                  Optional[str]   = None
 
 
+def _constraints(request: ResearchRequest) -> Optional[dict]:
+    return request.constraints.to_dict() if request.constraints else None
+
+
 def _to_response(result, llm_mode: str) -> "ResearchResponse":
     data = result.model_dump()
     candidates = [c.model_dump() if hasattr(c, "model_dump") else c for c in result.all_candidates[:20]]
     data.pop("all_candidates", None)
+    data.pop("file_path", None)  # sunucu dosya yolu istemciye verilmez
     return ResearchResponse(**data, candidates=candidates, llm_mode=llm_mode)
 
 
@@ -167,7 +172,7 @@ def find_dataset(
     agent = _make_agent(request.llm_mode, safe_dir)
     try:
         result = agent.research(
-            query=request.query, constraints=request.constraints, sources=request.sources,
+            query=request.query, constraints=_constraints(request), sources=request.sources,
         )
     except HTTPException:
         raise
@@ -198,7 +203,7 @@ def search_candidates(
     agent = _make_agent(request.llm_mode, _research_dir())
     try:
         result = agent.research(
-            query=request.query.strip(), constraints=request.constraints,
+            query=request.query.strip(), constraints=_constraints(request),
             sources=request.sources, search_only=True,
         )
     except Exception as exc:

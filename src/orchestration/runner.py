@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from src.agents.analysis_agent import AnalysisAgent, PreparedData
+from src.agents.analysis_agent import AnalysisAgent, AnalysisError, PreparedData
 from src.agents.evaluation_agent import EvaluationAgent, is_better
 from src.core.hashing import compute_profile_hash, compute_strategy_signature
 from src.datasets.access import grant_dataset_access
@@ -58,6 +58,7 @@ from src.llm_client import (
 from src.memory import create_analysis_run, save_analysis_report, update_analysis_run
 from src.orchestration.config import OrchestratorConfig
 from src.orchestration.models import AnalysisResult, AttemptRecord
+from src.profiling.loader import DatasetLoadError
 from src.orchestration.utils import _file_hash
 from src.persistence.db import init_db
 from src.preprocessing.pipeline import build_baseline_preprocessor
@@ -270,9 +271,9 @@ class Orchestrator:
                 "SELECT id, file_hash, name FROM datasets WHERE id = ?", (dataset_id,)
             ).fetchone()
             if row is None:
-                raise ValueError(f"Kayıtlı veri seti bulunamadı: dataset_id={dataset_id}")
+                raise AnalysisError(f"Kayıtlı veri seti bulunamadı: dataset_id={dataset_id}")
             if row["file_hash"] != file_hash:
-                raise ValueError(
+                raise AnalysisError(
                     f"Veri seti bütünlük kontrolü başarısız (dataset_id={dataset_id}): "
                     "dosya içeriği kayıtlı SHA-256 ile eşleşmiyor."
                 )
@@ -571,7 +572,8 @@ class Orchestrator:
 
         except Exception as exc:
             duration = time.time() - t_attempt
-            logger.warning("Tek deneme değerlendirme hatası (mod A/B): %s", exc)
+            logger.warning("Tek deneme değerlendirme hatası (mod A/B): %s", exc, exc_info=True)
+            message = _user_error_message(exc, ATTEMPT_ERROR_MESSAGE)
             record = AttemptRecord(
                 attempt_number     = 1,
                 strategy           = strategy,
@@ -581,7 +583,7 @@ class Orchestrator:
                 primary_metric     = pmetric,
                 duration_seconds   = duration,
                 status             = "failed",
-                error_message      = str(exc),
+                error_message      = message,
                 decision_source    = source,
                 rationale          = rationale,
             )
@@ -595,14 +597,14 @@ class Orchestrator:
                     "duration_seconds":    duration,
                     "llm_call_count":      0,
                     "status":              "failed",
-                    "error_message":       str(exc),
+                    "error_message":       message,
                 },
             )
             self._annotate_attempt(ctx, record, None)
             ctx.attempts = [record]
             update_analysis_run(ctx.conn, ctx.run_id, "running", attempt_count=1)
-            ctx.emit("evaluation", "evaluation_failed", f"Deneme #1 başarısız: {exc}",
-                     {"attempt_number": 1, "error": str(exc)})
+            ctx.emit("evaluation", "evaluation_failed", f"Deneme #1 başarısız: {message}",
+                     {"attempt_number": 1, "error": message})
 
     def _derive_strategy_from_profile(self, ctx: _RunContext) -> dict:
         """
@@ -994,13 +996,14 @@ class Orchestrator:
 
             except Exception as exc:
                 duration = time.time() - t_attempt
-                logger.warning("Değerlendirme hatası (attempt %d): %s", attempt_num, exc)
+                logger.warning("Değerlendirme hatası (attempt %d): %s", attempt_num, exc, exc_info=True)
+                message = _user_error_message(exc, ATTEMPT_ERROR_MESSAGE)
                 pmetric = "macro_f1" if ctx.task_type == "classification" else "rmse"
                 mtype   = "logistic_regression" if ctx.task_type == "classification" else "ridge_regression"
                 feedback = self.evaluation_agent.assess(
                     task_type=ctx.task_type, attempt_number=attempt_num, strategy=clean_strategy,
                     cv_result=None, previous_best_score=best_score,
-                    previous_best_strategy=best_strategy, status="failed", error=str(exc),
+                    previous_best_strategy=best_strategy, status="failed", error=message,
                 )
                 record = AttemptRecord(
                     attempt_number     = attempt_num,
@@ -1011,7 +1014,7 @@ class Orchestrator:
                     primary_metric     = pmetric,
                     duration_seconds   = duration,
                     status             = "failed",
-                    error_message      = str(exc),
+                    error_message      = message,
                     decision_source    = source,
                     rationale          = rationale,
                     feedback           = feedback,
@@ -1029,7 +1032,7 @@ class Orchestrator:
                         "duration_seconds":    duration,
                         "llm_call_count":      attempt_provider_delta,
                         "status":              "failed",
-                        "error_message":       str(exc),
+                        "error_message":       message,
                     },
                     dataset_id=ctx.dataset_id,
                 )
@@ -1037,8 +1040,8 @@ class Orchestrator:
                 attempts.append(record)
                 update_analysis_run(ctx.conn, ctx.run_id, "running", attempt_count=attempt_num)
                 ctx.emit("evaluation", "evaluation_failed",
-                         f"Deneme #{attempt_num} değerlendirme hatası: {exc}",
-                         {"attempt_number": attempt_num, "error": str(exc), "strategy": clean_strategy})
+                         f"Deneme #{attempt_num} değerlendirme hatası: {message}",
+                         {"attempt_number": attempt_num, "error": message, "strategy": clean_strategy})
                 self._record_memory_experience(ctx, record, attempt_provider_delta)
                 last_feedback = feedback
                 if consecutive_fails >= ctx.cfg.max_consecutive_failures:
@@ -1164,8 +1167,9 @@ class Orchestrator:
                      f"{ctx.final_scores['final_test_primary_score']:.4f}.",
                      {"final_test": ctx.final_scores})
         except Exception as exc:
-            logger.error("Test değerlendirme hatası: %s", exc)
-            ctx.emit("evaluation", "final_evaluation_failed", f"Test değerlendirme hatası: {exc}", None)
+            logger.error("Test değerlendirme hatası: %s", exc, exc_info=True)
+            ctx.emit("evaluation", "final_evaluation_failed",
+                     f"Test değerlendirme hatası: {_user_error_message(exc, TEST_ERROR_MESSAGE)}", None)
 
     # ----------------------------------------------------------------
     # Adım 6 — Rapor kaydı ve dönüş
@@ -1270,10 +1274,11 @@ class Orchestrator:
 
     def _handle_error(self, ctx: _RunContext, exc: Exception) -> AnalysisResult:
         logger.error("Orkestrasyon hatası: %s", exc, exc_info=True)
-        ctx.emit("orchestrator", "analysis_failed", f"Analiz hatası: {exc}", {"error": str(exc)})
+        message = _user_error_message(exc, RUN_ERROR_MESSAGE)
+        ctx.emit("orchestrator", "analysis_failed", f"Analiz hatası: {message}", {"error": message})
         if ctx.run_id is not None:
             try:
-                update_analysis_run(ctx.conn, ctx.run_id, "failed", error_message=str(exc))
+                update_analysis_run(ctx.conn, ctx.run_id, "failed", error_message=message)
                 ctx.conn.execute(
                     "UPDATE analysis_runs SET termination_reason = 'evaluation_failed' WHERE id = ?",
                     (ctx.run_id,),
@@ -1299,7 +1304,7 @@ class Orchestrator:
             attempts            = [],
             total_duration_secs = time.time() - ctx.t_start,
             run_id              = ctx.run_id,
-            error_message       = str(exc),
+            error_message       = message,
             total_llm_calls     = ctx.llm_call_count,
             provider_calls      = provider_calls,
             termination_reason  = "evaluation_failed",
@@ -1308,6 +1313,16 @@ class Orchestrator:
             ),
             dataset_id          = ctx.dataset_id,
         )
+
+
+RUN_ERROR_MESSAGE     = "Analiz beklenmeyen bir hata nedeniyle tamamlanamadı; ayrıntılar sunucu günlüğüne yazıldı."
+ATTEMPT_ERROR_MESSAGE = "Bu strateji veri setinde çalıştırılamadı; ayrıntılar sunucu günlüğüne yazıldı."
+TEST_ERROR_MESSAGE    = "Nihai test hesaplanamadı; ayrıntılar sunucu günlüğüne yazıldı."
+
+
+def _user_error_message(exc: Exception, fallback: str) -> str:
+    """Yalnızca kullanıcıya yönelik yazılmış hata metinlerini iletir; diğerleri genel iletiyle değişir."""
+    return str(exc) if isinstance(exc, (AnalysisError, DatasetLoadError)) else fallback
 
 
 def validate_like(strategy: dict) -> bool:

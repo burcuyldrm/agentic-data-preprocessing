@@ -3,7 +3,7 @@ Veri seti okuma endpoint'leri.
 
 GET /datasets           — Sistemdeki veri setlerini listeler.
 GET /datasets/{id}      — Tek veri seti meta verisi.
-GET /datasets/{id}/profile — Veri seti profil istatistikleri (ilk analizden).
+GET /datasets/{id}/profile — Profil istatistikleri (kullanıcının kendi son analizinden).
 GET /datasets/{id}/preview — Sütunlar, türler, önerilen hedef ve sınırlı önizleme.
 GET /datasets/{id}/profile/full — Tüm veri üzerinde genişletilmiş deterministik profil.
 POST /datasets/upload       — CSV yükler, doğrular ve kaydeder.
@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import DbInt, Offset
 from src.datasets.access import (
     ACCESS_JOIN_SQL,
     ACCESSIBLE_SQL,
@@ -117,7 +118,7 @@ def _get_accessible_dataset(conn: sqlite3.Connection, user_id: int, dataset_id: 
 @router.get("", response_model=list[DatasetSummary])
 def list_datasets(
     limit:  int = Query(20, ge=1, le=100),
-    offset: int = Query(0,  ge=0),
+    offset: Offset = 0,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
@@ -153,6 +154,7 @@ def _summary(r) -> DatasetSummary:
 
 def _load_dataset_frame(conn: sqlite3.Connection, user_id: int, dataset_id: int):
     import pandas as pd
+    from src.profiling.loader import csv_error_message, replace_infinite
     from src.workflow.runner import resolve_dataset_path
     row = _get_accessible_dataset(conn, user_id, dataset_id)
     path = resolve_dataset_path(row["file_path"])
@@ -161,8 +163,8 @@ def _load_dataset_frame(conn: sqlite3.Connection, user_id: int, dataset_id: int)
     try:
         df = pd.read_csv(path)
     except ValueError as exc:  # ParserError, EmptyDataError, UnicodeDecodeError
-        raise HTTPException(status_code=422, detail=f"CSV okunamadı: {exc}")
-    return row, df
+        raise HTTPException(status_code=422, detail=csv_error_message(exc))
+    return row, replace_infinite(df)
 
 
 @router.post("/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_201_CREATED)
@@ -201,7 +203,7 @@ def upload_dataset(
 
 @router.get("/{dataset_id}/preview")
 def preview_dataset(
-    dataset_id: int,
+    dataset_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -245,7 +247,7 @@ def _suggest_task(series) -> str:
 
 @router.get("/{dataset_id}/profile/full")
 def full_profile(
-    dataset_id: int,
+    dataset_id: DbInt,
     target: Optional[str] = Query(None, max_length=200),
     task_type: Optional[str] = Query(None, pattern="^(classification|regression)$"),
     current_user: dict       = Depends(get_current_user),
@@ -275,7 +277,7 @@ def full_profile(
 
 @router.get("/{dataset_id}", response_model=DatasetSummary)
 def get_dataset(
-    dataset_id: int,
+    dataset_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
@@ -286,63 +288,71 @@ def get_dataset(
     return _summary(_get_accessible_dataset(conn, current_user["id"], dataset_id))
 
 
-def _parse_json_field(value: Optional[str]) -> Optional[dict]:
-    if not value:
-        return None
-    try:
-        return json.loads(value)
-    except (json.JSONDecodeError, TypeError):
-        return None
+def _profile_from_run(dataset_id: int, run: sqlite3.Row) -> DatasetProfile:
+    """Çalıştırmada saklanan genişletilmiş profilden (eğitim bölümü) özet profil üretir."""
+    from src.core.hashing import compute_profile_hash
+    from src.datasets.repository import build_profile_summary
+
+    extended = json.loads(run["extended_profile"])
+    details  = extended["column_details"]
+    target   = extended["target"]
+    rows     = extended["rows"]
+    # dtype'ı bool olan sütun kategoriktir; 0/1 sayısal sütun sayısaldır ama istatistiği saklanmaz.
+    numeric = [c for c, d in details.items()
+               if d["kind"] == "numeric" or (d["kind"] == "boolean" and d["dtype"] != "bool")]
+    with_stats = [c for c in numeric if details[c]["kind"] == "numeric"]
+    categorical = [c for c, d in details.items() if c not in numeric and not d["dtype"].startswith("datetime")]
+    missing = {c: d["missing_count"] / rows * 100 for c, d in details.items()}
+    missing[target["name"]] = target["missing_count"] / rows * 100
+    summary = build_profile_summary(
+        {"column_types": {"numeric": numeric, "categorical": categorical},
+         "missing_values": {c: {"missing_percent": p} for c, p in missing.items()}},
+        run["task_type"],
+    )
+    return DatasetProfile(
+        dataset_id=dataset_id,
+        numeric_column_count=summary["numeric_column_count"],
+        categorical_column_count=summary["categorical_column_count"],
+        total_missing_pct=summary["total_missing_pct"],
+        missing_value_detail=missing,
+        target_column=target["name"],
+        problem_type=run["task_type"],
+        class_count=target.get("class_count"),
+        train_row_count=rows,
+        test_row_count=(extended.get("preparation") or {}).get("test_rows"),
+        numeric_stats={c: {k: details[c].get(k) for k in ("mean", "std", "skewness")} for c in with_stats},
+        skewness_detail={c: details[c].get("skewness") for c in with_stats},
+        profile_hash=compute_profile_hash(summary),
+        profiled_at=run["started_at"],
+    )
 
 
 @router.get("/{dataset_id}/profile", response_model=DatasetProfile)
 def get_dataset_profile(
-    dataset_id: int,
+    dataset_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
     """
-    Veri setinin profil istatistiklerini döndürür.
-    Profil henüz oluşturulmamışsa HTTP 404 döner.
+    Kullanıcının bu veri setindeki son analizinin profil istatistiklerini döndürür.
+
+    dataset_profiles veri seti başına tektir ve ilk analizin hedefini taşır; aynı
+    içeriği yükleyen başka kullanıcıya gösterilmemesi için burada okunmaz.
+    Kullanıcının profillenmiş analizi yoksa HTTP 404 döner.
     """
     _get_accessible_dataset(conn, current_user["id"], dataset_id)
-    row = conn.execute(
+    run = conn.execute(
         """
-        SELECT
-            dataset_id, numeric_column_count, categorical_column_count,
-            total_missing_pct, missing_value_detail,
-            target_column, problem_type,
-            class_count, class_balance_detail,
-            train_row_count, test_row_count,
-            numeric_stats, categorical_stats, skewness_detail,
-            profile_hash, profiled_at
-        FROM dataset_profiles
-        WHERE dataset_id = ?
+        SELECT task_type, extended_profile, started_at FROM analysis_runs
+        WHERE dataset_id = ? AND user_id = ?
+          AND extended_profile IS NOT NULL AND task_type IS NOT NULL
+        ORDER BY id DESC LIMIT 1
         """,
-        (dataset_id,),
+        (dataset_id, current_user["id"]),
     ).fetchone()
-
-    if row is None:
+    if run is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Profil bulunamadı: dataset_id={dataset_id}",
         )
-
-    return DatasetProfile(
-        dataset_id=row["dataset_id"],
-        numeric_column_count=row["numeric_column_count"],
-        categorical_column_count=row["categorical_column_count"],
-        total_missing_pct=row["total_missing_pct"],
-        missing_value_detail=_parse_json_field(row["missing_value_detail"]),
-        target_column=row["target_column"],
-        problem_type=row["problem_type"],
-        class_count=row["class_count"],
-        class_balance_detail=_parse_json_field(row["class_balance_detail"]),
-        train_row_count=row["train_row_count"],
-        test_row_count=row["test_row_count"],
-        numeric_stats=_parse_json_field(row["numeric_stats"]),
-        categorical_stats=_parse_json_field(row["categorical_stats"]),
-        skewness_detail=_parse_json_field(row["skewness_detail"]),
-        profile_hash=row["profile_hash"],
-        profiled_at=row["profiled_at"],
-    )
+    return _profile_from_run(dataset_id, run)

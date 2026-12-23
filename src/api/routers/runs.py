@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import DbInt, Offset
 from src.datasets.access import VISIBLE_NAME_SQL, redact_retrieval_names
 
 router = APIRouter(prefix="/analysis/runs", tags=["analysis-history"])
@@ -226,6 +227,8 @@ _RUN_SELECT = f"""
     LEFT JOIN datasets         d   ON ar.dataset_id = d.id
     LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ar.user_id
     LEFT JOIN dataset_profiles dp  ON ar.dataset_id = dp.dataset_id
+        -- Profil başka kullanıcının hedefine ait olabilir; yalnızca aynı hedefte kullanılır.
+        AND (ar.target_column IS NULL OR ar.target_column = dp.target_column)
     LEFT JOIN analysis_reports rpt ON ar.id = rpt.analysis_run_id
 """
 
@@ -420,6 +423,7 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
             research = _loads(job["research_json"])
             if research:
                 research.pop("events", None)
+                research.pop("file_path", None)
         events = fetch_events(conn, row["job_id"], 0, limit=1000)
     termination = row["termination_reason"] or row["run_termination_reason"]
     return {
@@ -442,7 +446,7 @@ def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
 
 @router.get("/{run_id}/export")
 def export_run(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -500,7 +504,7 @@ def _filters(user_id, run_status, dataset_id, experiment_mode, q) -> tuple[str, 
 @router.get("/stats")
 def run_stats(
     run_status: Optional[str] = Query(None, alias="status"),
-    dataset_id: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
     experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
     q: Optional[str] = Query(None, max_length=100),
     current_user: dict       = Depends(get_current_user),
@@ -549,8 +553,8 @@ def run_stats(
 
 @router.get("/compare")
 def compare_runs(
-    dataset_id: Optional[int] = Query(None),
-    random_seed: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
+    random_seed: Optional[DbInt] = Query(None),
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -618,9 +622,9 @@ def compare_runs(
 @router.get("", response_model=list[RunSummary])
 def list_runs(
     limit:  int           = Query(20, ge=1, le=100),
-    offset: int           = Query(0,  ge=0),
+    offset: Offset        = 0,
     run_status: Optional[str] = Query(None, alias="status"),
-    dataset_id: Optional[int] = Query(None),
+    dataset_id: Optional[DbInt] = Query(None),
     experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
     q: Optional[str] = Query(None, max_length=100),
     current_user: dict            = Depends(get_current_user),
@@ -644,7 +648,7 @@ def list_runs(
 
 @router.get("/{run_id}", response_model=RunDetail)
 def get_run(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
@@ -686,7 +690,7 @@ def get_run(
 
 @router.get("/{run_id}/attempts", response_model=list[AttemptSummary])
 def get_attempts(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -701,7 +705,7 @@ def get_attempts(
 
 @router.get("/{run_id}/report", response_model=ReportDetail)
 def get_report(
-    run_id: int,
+    run_id: DbInt,
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):

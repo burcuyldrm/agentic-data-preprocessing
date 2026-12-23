@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 import src.config as config
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import MAX_RANDOM_SEED, DbInt, Offset, ResearchConstraints
 from src.core.utils import utc_now as _utc_now
 from src.datasets.access import can_access_dataset
 from src.orchestrator import Orchestrator, OrchestratorConfig
@@ -104,14 +105,14 @@ class WorkflowRequest(BaseModel):
     (kayıtlı veri seti) alanlarından tam olarak biri verilmelidir.
     """
     query:           Optional[str] = Field(default=None, max_length=500)
-    dataset_id:      Optional[int] = None
+    dataset_id:      Optional[DbInt] = None
     target:          Optional[str] = Field(default=None, max_length=200)
     task_type:       Optional[Literal["classification", "regression"]] = None
     experiment_mode: Literal["A", "B", "C", "D", "ALL"] = "D"
     max_attempts:    int = Field(default=5, ge=1, le=5)
-    random_seed:     int = 42
+    random_seed:     int = Field(default=42, ge=0, le=MAX_RANDOM_SEED)
     llm_mode:        Literal["auto", "deterministic"] = "auto"
-    constraints:     Optional[dict] = None
+    constraints:     Optional[ResearchConstraints] = None
     sources:         Optional[list[Literal["openml", "uci"]]] = None
 
 
@@ -223,7 +224,7 @@ def run_analysis(
     target:          str        = Form(...),
     experiment_mode: str        = Form("C"),
     max_attempts:    int        = Form(5),
-    random_seed:     int        = Form(42),
+    random_seed:     int        = Form(42, ge=0, le=MAX_RANDOM_SEED),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -327,7 +328,7 @@ def run_analysis_async(
     target:           str            = Form(...),
     experiment_mode:  str            = Form("C"),
     max_attempts:     int            = Form(5),
-    random_seed:      int            = Form(42),
+    random_seed:      int            = Form(42, ge=0, le=MAX_RANDOM_SEED),
     task_type:        Optional[str]  = Form(None),
     llm_mode:         str            = Form("auto"),
     current_user:     dict           = Depends(get_current_user),
@@ -411,6 +412,7 @@ def start_workflow(
 
     request = body.model_dump()
     request["query"] = query or None
+    request["constraints"] = body.constraints.to_dict() if body.constraints else None
     if body.experiment_mode == "ALL":
         request["modes"] = ["A", "B", "C", "D"]
     canonical = json.dumps(request, sort_keys=True, ensure_ascii=False)
@@ -468,6 +470,7 @@ def _job_status_payload(
     research = _load(row["research_json"])
     if research:
         research.pop("events", None)
+        research.pop("file_path", None)  # sunucu dosya yolu
     phase = _job_phase(row)
     if phase == "queued":
         states = {agent: "waiting" for agent in states}
@@ -503,7 +506,7 @@ def _job_status_payload(
 def get_job_status(
     job_id:       str,
     include_events: bool             = False,
-    after:        int                = 0,
+    after:        Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):
@@ -539,7 +542,7 @@ def get_job_status(
 @router.get("/jobs/{job_id}/events")
 def get_job_events(
     job_id:       str,
-    after:        int                = 0,
+    after:        Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):
@@ -553,7 +556,7 @@ def get_job_events(
 @router.get("/jobs")
 def list_jobs(
     limit:        int                = 20,
-    offset:       int                = 0,
+    offset:       Offset             = 0,
     current_user: dict               = Depends(get_current_user),
     conn:         sqlite3.Connection = Depends(get_db),
 ):

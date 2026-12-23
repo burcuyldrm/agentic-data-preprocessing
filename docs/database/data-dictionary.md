@@ -121,6 +121,8 @@
 
 **Tasarım kararı:** Profil veri setine bağlıdır, analiz çalıştırmasına değil. Profil eğitim verisi üzerinde hesaplanmasına karşın, aynı veri seti farklı analizlerde kullanıldığında tutarlı bir profil referansı gereklidir. Farklı rastgelelik tohumlarından kaynaklanan küçük farklılıklar profil hash'ini etkilemez; profile_hash temel istatistiklerden türetilir.
 
+**Erişim:** Aynı içeriği yükleyen kullanıcılar bu satırı paylaşır ve `target_column` ilk analizi yapanın seçimidir. Bu nedenle tablo API'den döndürülmez; `GET /datasets/{id}/profile` yanıtı kullanıcının kendi son `analysis_runs.extended_profile` kaydından üretilir.
+
 **JSON alanları:**
 
 `missing_value_detail` örneği:

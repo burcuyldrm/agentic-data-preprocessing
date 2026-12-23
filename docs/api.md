@@ -58,7 +58,7 @@ Parola en az 8 karakter, en fazla 72 bayttır.
 | POST | `/datasets/upload` | CSV yükler (201); aynı içerikte `duplicate: true` |
 | GET | `/datasets/{dataset_id}` | Üst veri |
 | GET | `/datasets/{dataset_id}/preview` | İlk satırlar (en fazla 10) ve sütunlar |
-| GET | `/datasets/{dataset_id}/profile` | Kayıtlı profil |
+| GET | `/datasets/{dataset_id}/profile` | Kullanıcının kendi son analizinin profili (yoksa 404) |
 | GET | `/datasets/{dataset_id}/profile/full` | Genişletilmiş profil: `target`, `task_type` |
 | POST | `/research/search` | Yalnızca aday listeler |
 | POST | `/research/register` | Seçilen adayı indirir, doğrular, kaydeder |
@@ -100,9 +100,9 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/results/<job_id>
 | `task_type` | Otomatik | `classification` veya `regression` |
 | `experiment_mode` | `D` | `A`, `B`, `C`, `D`, `ALL` |
 | `max_attempts` | `5` | 1–5 |
-| `random_seed` | `42` | |
+| `random_seed` | `42` | 0 – 4294967295 |
 | `llm_mode` | `auto` | `auto`: `.env` sağlayıcısı. `deterministic`: `rule_based` politikası, LLM yok |
-| `constraints` | — | Araştırma kısıtları |
+| `constraints` | — | Araştırma kısıtları: `row_count_min/max`, `feature_count_min/max`, `task_type`, `expected_target_variable`, `license`, `require_license`; bilinmeyen alan veya tip 422 |
 | `sources` | İkisi | `openml`, `uci` |
 
 Aynı kullanıcı aynı isteği 15 saniye içinde yinelerse yeni iş açılmaz, `duplicate: true` ile çalışan işin kimliği döner.

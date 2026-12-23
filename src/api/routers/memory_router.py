@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.api.params import DbInt, Offset
 from src.datasets.access import (
     ACCESS_JOIN_SQL,
     ACCESSIBLE_SQL,
@@ -139,7 +140,7 @@ def get_memory_stats(
 @router.get("", response_model=list[MemoryEntry])
 def list_memory(
     limit:        int            = Query(20, ge=1, le=100),
-    offset:       int            = Query(0,  ge=0),
+    offset:       Offset         = 0,
     problem_type: Optional[str]  = Query(None, pattern="^(classification|regression)$"),
     sort_by:      str            = Query("cv_score_avg", pattern="^(cv_score_avg|cv_score_best|attempt_count|last_updated_at)$"),
     current_user: dict           = Depends(get_current_user),
@@ -311,7 +312,7 @@ def experience_stats(
 @router.get("/experiences")
 def list_experiences(
     limit:     int           = Query(25, ge=1, le=100),
-    offset:    int           = Query(0, ge=0),
+    offset:    Offset        = 0,
     task_type: Optional[str] = Query(None, pattern="^(classification|regression)$"),
     status:    Optional[str] = Query(None, pattern="^(success|failed|invalid|rejected|failure)$"),
     q:         Optional[str] = Query(None, max_length=100),
@@ -348,7 +349,7 @@ def list_experiences(
 
 @router.get("/experiences/{experience_id}")
 def get_experience(
-    experience_id: int,
+    experience_id: DbInt,
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
 ):
@@ -381,7 +382,7 @@ def get_experience(
 
 @router.get("/retrievals")
 def list_retrievals(
-    run_id: Optional[int] = None,
+    run_id: Optional[DbInt] = None,
     limit: int = Query(20, ge=1, le=100),
     current_user: dict           = Depends(get_current_user),
     conn: sqlite3.Connection     = Depends(get_db),
