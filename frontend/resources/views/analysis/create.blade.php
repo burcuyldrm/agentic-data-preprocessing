@@ -5,519 +5,424 @@
 @section('page-subtitle', 'Çok ajanlı ön işleme analizi başlat')
 
 @section('content')
+<div x-data="newAnalysis(@js($datasets), @js(request('dataset_id')))" x-init="init()" x-cloak class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-@if(session('error'))
-<div class="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{{ session('error') }}</div>
-@endif
+    <div class="lg:col-span-2 space-y-5">
 
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-6"
-     x-data="{
-         currentStep: 1,
-         totalSteps: 5,
-         taskDesc: '',
-         problemType: 'classification',
-         sourceType: 'upload',
-         targetColumn: '{{ old('target') }}',
-         maxAttempts: '{{ old('max_attempts', 3) }}',
-         randomSeed: '{{ old('random_seed', 42) }}',
-         experimentMode: '{{ old('experiment_mode', 'C') }}',
-         monitorSplit: false,
-         deterministicSplit: true,
-         fileName: null,
-         dragging: false,
-         isValid() {
-             if (this.currentStep === 4 && !this.targetColumn.trim()) { return false; }
-             return true;
-         },
-         nextStep() {
-             if (this.currentStep < this.totalSteps) { this.currentStep++; }
-         },
-         prevStep() {
-             if (this.currentStep > 1) { this.currentStep--; }
-         }
-     }">
-
-    {{-- LEFT: Multi-step form --}}
-    <div class="lg:col-span-2">
-
-        {{-- Step progress indicator --}}
-        <div class="card p-5 mb-5">
-            <div class="flex items-center gap-0">
-                @foreach([
-                    [1, 'Görev Tanımı'],
-                    [2, 'Problem Tipi'],
-                    [3, 'Veri Kaynağı'],
-                    [4, 'Hedef Değişken'],
-                    [5, 'Yürütme'],
-                ] as [$step, $label])
-                <div class="flex items-center {{ !$loop->last ? 'flex-1' : '' }}">
-                    <div class="flex flex-col items-center">
-                        <div class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all"
-                             :class="{
-                                 'bg-violet-600 text-white': currentStep === {{ $step }},
-                                 'bg-green-500 text-white': currentStep > {{ $step }},
-                                 'bg-slate-100 text-slate-500': currentStep < {{ $step }}
-                             }">
-                            <template x-if="{{ $step }} < currentStep">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
-                                </svg>
-                            </template>
-                            <template x-if="{{ $step }} >= currentStep">
-                                <span>{{ $step }}</span>
-                            </template>
-                        </div>
-                        <span class="text-[10px] mt-1 font-medium text-center w-16 leading-tight"
-                              :class="currentStep === {{ $step }} ? 'text-violet-600' : 'text-slate-400'">
-                            {{ $label }}
-                        </span>
-                    </div>
-                    @if(!$loop->last)
-                    <div class="flex-1 h-0.5 mx-2 mt-[-12px]"
-                         :class="{{ $step }} < currentStep ? 'bg-green-400' : 'bg-slate-200'"></div>
-                    @endif
-                </div>
-                @endforeach
-            </div>
+        {{-- Path selector --}}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <button type="button" @click="path = 'research'"
+                    class="card p-4 text-left transition border-2"
+                    :class="path === 'research' ? 'border-violet-500 bg-violet-50/40' : 'border-transparent hover:border-violet-200'">
+                <div class="text-sm font-semibold text-gray-900">A — Doğal dil ile veri seti keşfi</div>
+                <p class="text-xs text-gray-500 mt-1">Research Agent, OpenML ve UCI üzerinde uygun veri setini bulur, doğrular ve kaydeder.</p>
+            </button>
+            <button type="button" @click="path = 'dataset'"
+                    class="card p-4 text-left transition border-2"
+                    :class="path === 'dataset' ? 'border-violet-500 bg-violet-50/40' : 'border-transparent hover:border-violet-200'">
+                <div class="text-sm font-semibold text-gray-900">B — Kayıtlı veri seti veya CSV yükleme</div>
+                <p class="text-xs text-gray-500 mt-1">İnternet araması yapılmaz; mevcut veri seti ile doğrudan analiz.</p>
+            </button>
         </div>
 
-        <form method="POST" action="{{ route('analysis.store') }}" enctype="multipart/form-data"
-              id="analysisForm">
-            @csrf
-            {{-- Hidden fields that sync with Alpine --}}
-            <input type="hidden" name="problem_type" :value="problemType">
-            <input type="hidden" name="experiment_mode" :value="experimentMode">
-            <input type="hidden" name="max_attempts" :value="maxAttempts">
-            <input type="hidden" name="random_seed" :value="randomSeed">
+        {{-- PATH A --}}
+        <div class="card p-6 space-y-5" x-show="path === 'research'">
+            <div>
+                <label class="block text-sm font-medium text-gray-800 mb-1">Analiz isteği</label>
+                <textarea x-model="query" rows="3" maxlength="500"
+                          class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-violet-200 focus:border-violet-400"
+                          placeholder="Örn: Kalp hastalığı riskini tahmin etmek için sınıflandırma veri seti bul ve analiz et"></textarea>
+                <p class="text-[11px] text-gray-400 mt-1">Türkçe veya İngilizce yazabilirsiniz; ajan sorguyu İngilizce arama terimlerine dönüştürür.</p>
+            </div>
 
-            {{-- STEP 1: Task description --}}
-            <div x-show="currentStep === 1" class="card p-6">
-                <div class="flex items-center gap-3 mb-5">
-                    <div class="w-9 h-9 bg-violet-100 rounded-xl flex items-center justify-center">
-                        <span class="text-violet-700 font-bold text-sm">1</span>
-                    </div>
-                    <div>
-                        <h2 class="font-semibold text-slate-900">Dijital Dil Görevi Tanımı</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Analiz etmek istediğiniz görevi açıklayın</p>
-                    </div>
-                </div>
-
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-sm font-semibold text-slate-700 mb-2">Görev Açıklaması</label>
-                    <textarea
-                        x-model="taskDesc"
-                        name="task_description"
-                        rows="4"
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder-slate-400 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white resize-none transition-colors"
-                        placeholder="Örn: Titanic yolcu veri setinde hayatta kalma tahmini yapmak istiyorum. Hedef değişken 'Survived' kolonudur..."></textarea>
-                    <p class="text-xs text-slate-400 mt-2">Research Agent bu tanıma göre veri keşfi yapacak.</p>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
+                    <select x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                        <option value="">Otomatik (istekten çıkarılır)</option>
+                        <option value="classification">Sınıflandırma</option>
+                        <option value="regression">Regresyon</option>
+                    </select>
                 </div>
-
-                <div class="flex justify-end mt-5">
-                    <button type="button" @click="nextStep()"
-                            class="btn-primary">
-                        Devam Et
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            {{-- STEP 2: Problem type --}}
-            <div x-show="currentStep === 2" class="card p-6">
-                <div class="flex items-center gap-3 mb-5">
-                    <div class="w-9 h-9 bg-violet-100 rounded-xl flex items-center justify-center">
-                        <span class="text-violet-700 font-bold text-sm">2</span>
-                    </div>
-                    <div>
-                        <h2 class="font-semibold text-slate-900">Problem Tipi</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Makine öğrenmesi görev tipini seçin</p>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4">
-                    <label class="relative cursor-pointer">
-                        <input type="radio" name="problem_type_radio" value="classification" x-model="problemType" class="sr-only">
-                        <div class="p-5 rounded-xl border-2 transition-all text-center"
-                             :class="problemType === 'classification' ? 'border-violet-500 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'">
-                            <div class="w-12 h-12 bg-violet-100 rounded-xl flex items-center justify-center mx-auto mb-3">
-                                <svg class="w-6 h-6 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                                </svg>
-                            </div>
-                            <div class="font-bold text-slate-900 mb-1">Sınıflandırma</div>
-                            <div class="text-xs text-slate-500">Kategorik hedef değişken (evet/hayır, sınıf 0/1/2)</div>
-                        </div>
-                    </label>
-
-                    <label class="relative cursor-pointer">
-                        <input type="radio" name="problem_type_radio" value="regression" x-model="problemType" class="sr-only">
-                        <div class="p-5 rounded-xl border-2 transition-all text-center"
-                             :class="problemType === 'regression' ? 'border-green-500 bg-green-50' : 'border-slate-200 bg-white hover:border-slate-300'">
-                            <div class="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center mx-auto mb-3">
-                                <svg class="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
-                                </svg>
-                            </div>
-                            <div class="font-bold text-slate-900 mb-1">Regresyon</div>
-                            <div class="text-xs text-slate-500">Sayısal hedef değişken (fiyat, sıcaklık, süre)</div>
-                        </div>
-                    </label>
-                </div>
-
-                <div class="flex items-center justify-between mt-5">
-                    <button type="button" @click="prevStep()" class="btn-secondary">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
-                        </svg>
-                        Geri
-                    </button>
-                    <button type="button" @click="nextStep()" class="btn-primary">
-                        Devam Et
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            {{-- STEP 3: Data source --}}
-            <div x-show="currentStep === 3" class="card p-6">
-                <div class="flex items-center gap-3 mb-5">
-                    <div class="w-9 h-9 bg-violet-100 rounded-xl flex items-center justify-center">
-                        <span class="text-violet-700 font-bold text-sm">3</span>
-                    </div>
-                    <div>
-                        <h2 class="font-semibold text-slate-900">Veri Seti Kaynağı Seçimi</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Veri kaynağını belirleyin</p>
-                    </div>
-                </div>
-
-                {{-- Source options --}}
-                <div class="grid grid-cols-2 gap-4 mb-5">
-                    <label class="cursor-pointer">
-                        <input type="radio" name="source_type" value="agent" x-model="sourceType" class="sr-only">
-                        <div class="p-4 rounded-xl border-2 transition-all"
-                             :class="sourceType === 'agent' ? 'border-purple-500 bg-purple-50' : 'border-slate-200 bg-white hover:border-slate-300'">
-                            <div class="flex items-center gap-2 mb-2">
-                                <div class="w-7 h-7 bg-purple-100 rounded-lg flex items-center justify-center">
-                                    <div class="w-2.5 h-2.5 rounded-full bg-purple-500"></div>
-                                </div>
-                                <span class="text-sm font-semibold text-slate-900">Ajan Araştırması</span>
-                            </div>
-                            <p class="text-xs text-slate-500">Research Agent otomatik veri seti bulur</p>
-                        </div>
-                    </label>
-
-                    <label class="cursor-pointer">
-                        <input type="radio" name="source_type" value="upload" x-model="sourceType" class="sr-only">
-                        <div class="p-4 rounded-xl border-2 transition-all"
-                             :class="sourceType === 'upload' ? 'border-violet-500 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'">
-                            <div class="flex items-center gap-2 mb-2">
-                                <div class="w-7 h-7 bg-violet-100 rounded-lg flex items-center justify-center">
-                                    <svg class="w-3.5 h-3.5 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-                                    </svg>
-                                </div>
-                                <span class="text-sm font-semibold text-slate-900">Yeni Dosya Yükleme</span>
-                            </div>
-                            <p class="text-xs text-slate-500">CSV dosyası sürükle & bırak veya seç</p>
-                        </div>
-                    </label>
-                </div>
-
-                {{-- File upload drop zone --}}
-                <div x-show="sourceType === 'upload'">
-                    <div
-                        class="border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer"
-                        :class="dragging ? 'border-violet-400 bg-violet-50' : 'border-slate-200 hover:border-slate-300 bg-slate-50'"
-                        @dragover.prevent="dragging = true"
-                        @dragleave.prevent="dragging = false"
-                        @drop.prevent="dragging = false; const f = $event.dataTransfer.files[0]; if(f){ fileName = f.name; $refs.fileInput.files = $event.dataTransfer.files; }"
-                        @click="$refs.fileInput.click()">
-                        <input type="file" name="file" accept=".csv,.txt" x-ref="fileInput" class="hidden"
-                               @change="fileName = $event.target.files[0]?.name">
-                        <div x-show="!fileName">
-                            <svg class="w-10 h-10 text-slate-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-                            </svg>
-                            <p class="text-sm text-slate-500 mb-1">CSV dosyasını buraya sürükleyin veya <span class="text-violet-600 font-semibold">dosya seçin</span></p>
-                            <p class="text-xs text-slate-400">Maksimum 50 MB, .csv veya .txt formatı</p>
-                        </div>
-                        <div x-show="fileName" class="flex items-center justify-center gap-2">
-                            <svg class="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                            </svg>
-                            <span class="text-sm font-semibold text-slate-900" x-text="fileName"></span>
-                            <button type="button" @click.stop="fileName = null; $refs.fileInput.value = ''" class="text-slate-400 hover:text-slate-600 ml-1">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                    @error('file')
-                    <p class="mt-1.5 text-xs text-red-600">{{ $message }}</p>
-                    @enderror
-                </div>
-
-                {{-- Previous datasets --}}
-                @if(count($datasets) > 0)
-                <div class="mt-5">
-                    <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Önceki Veri Setleri</div>
-                    <div class="space-y-2">
-                        @foreach(array_slice($datasets, 0, 5) as $ds)
-                        <div class="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100 hover:bg-slate-100 transition-colors">
-                            <div>
-                                <span class="text-sm font-medium text-slate-900">{{ $ds['file_name'] ?? 'Veri seti' }}</span>
-                                @if(isset($ds['row_count']))
-                                <span class="text-xs text-slate-400 ml-2">{{ number_format($ds['row_count']) }} satır</span>
-                                @endif
-                            </div>
-                            <div class="flex items-center gap-2">
-                                @if(isset($ds['id']))
-                                <a href="{{ route('datasets.profile', $ds['id']) }}" class="text-xs text-violet-600 hover:text-violet-700 font-medium">Profil</a>
-                                @endif
-                            </div>
-                        </div>
-                        @endforeach
-                    </div>
-                </div>
-                @endif
-
-                <div class="flex items-center justify-between mt-5">
-                    <button type="button" @click="prevStep()" class="btn-secondary">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
-                        </svg>
-                        Geri
-                    </button>
-                    <button type="button" @click="nextStep()" class="btn-primary">
-                        Devam Et
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            {{-- STEP 4: Target column --}}
-            <div x-show="currentStep === 4" class="card p-6">
-                <div class="flex items-center gap-3 mb-5">
-                    <div class="w-9 h-9 bg-violet-100 rounded-xl flex items-center justify-center">
-                        <span class="text-violet-700 font-bold text-sm">4</span>
-                    </div>
-                    <div>
-                        <h2 class="font-semibold text-slate-900">Hedef Değişken (Target Column)</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Tahmin edilecek sütun adını girin</p>
-                    </div>
-                </div>
-
                 <div>
-                    <label for="target" class="block text-sm font-semibold text-slate-700 mb-1.5">Hedef Sütun Adı <span class="text-red-500">*</span></label>
-                    <input type="text" id="target" name="target" required
-                        x-model="targetColumn"
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder-slate-400 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white transition-colors @error('target') border-red-400 @enderror"
-                        placeholder="Örn: target, label, price, survived, churn">
-                    <p class="mt-1.5 text-xs text-slate-500">Büyük/küçük harf duyarlı — CSV'deki sütun adıyla tam eşleşmeli</p>
-                    @error('target')
-                    <p class="mt-1.5 text-xs text-red-600">{{ $message }}</p>
-                    @enderror
-                </div>
-
-                <div class="flex items-center justify-between mt-5">
-                    <button type="button" @click="prevStep()" class="btn-secondary">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
-                        </svg>
-                        Geri
-                    </button>
-                    <button type="button" @click="isValid() && nextStep()" class="btn-primary"
-                            :class="!targetColumn.trim() ? 'opacity-50 cursor-not-allowed' : ''">
-                        Devam Et
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                        </svg>
-                    </button>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Kaynaklar</label>
+                    <div class="flex items-center gap-4 pt-2 text-sm">
+                        <label class="flex items-center gap-1.5"><input type="checkbox" value="openml" x-model="sources" class="rounded text-violet-600"> OpenML</label>
+                        <label class="flex items-center gap-1.5"><input type="checkbox" value="uci" x-model="sources" class="rounded text-violet-600"> UCI</label>
+                    </div>
                 </div>
             </div>
 
-            {{-- STEP 5: Execution settings --}}
-            <div x-show="currentStep === 5" class="card p-6">
-                <div class="flex items-center gap-3 mb-5">
-                    <div class="w-9 h-9 bg-violet-100 rounded-xl flex items-center justify-center">
-                        <span class="text-violet-700 font-bold text-sm">5</span>
-                    </div>
-                    <div>
-                        <h2 class="font-semibold text-slate-900">Yürütme & Bütçe Ayarları</h2>
-                        <p class="text-xs text-slate-500 mt-0.5">Pipeline parametrelerini yapılandırın</p>
-                    </div>
+            <details class="text-sm">
+                <summary class="cursor-pointer text-xs font-medium text-violet-700">Zorunlu kısıtlar (isteğe bağlı)</summary>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+                    <template x-for="field in constraintFields" :key="field.key">
+                        <div>
+                            <label class="block text-[11px] text-gray-500 mb-1" x-text="field.label"></label>
+                            <input type="number" min="1" x-model="constraints[field.key]" class="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
+                        </div>
+                    </template>
                 </div>
+            </details>
 
-                {{-- Experiment mode --}}
-                <div class="mb-5">
-                    <label class="block text-sm font-semibold text-slate-700 mb-3">Deney Modu</label>
-                    <div class="grid grid-cols-2 gap-3">
-                        @foreach([
-                            ['A', 'Mod A', 'Referans — ön işlem yok, ham veri ile model', 'border-slate-200 hover:border-slate-300'],
-                            ['B', 'Mod B', 'Kural tabanlı — sabit ön işlem adımları', 'border-slate-200 hover:border-slate-300'],
-                            ['C', 'Mod C', 'LLM Ajanlı — tam ajanlar, bellek olmadan', 'border-slate-200 hover:border-slate-300'],
-                            ['D', 'Mod D', 'LLM Ajanlı + Bellek — deneyim belleği aktif', 'border-slate-200 hover:border-slate-300'],
-                        ] as [$val, $label, $desc, $baseClass])
-                        <label class="relative cursor-pointer">
-                            <input type="radio" name="experiment_mode_radio" value="{{ $val }}" x-model="experimentMode" class="sr-only">
-                            <div class="p-3.5 rounded-xl border-2 transition-all"
-                                 :class="experimentMode === '{{ $val }}' ?
-                                     '{{ $val === 'A' ? 'border-slate-500 bg-slate-50' : ($val === 'B' ? 'border-violet-500 bg-violet-50' : ($val === 'C' ? 'border-purple-500 bg-purple-50' : 'border-green-500 bg-green-50')) }}' :
-                                     '{{ $baseClass }} bg-white'">
-                                <div class="flex items-center gap-2 mb-1.5">
-                                    <div class="w-4 h-4 rounded-full border-2 flex items-center justify-center transition-colors"
-                                         :class="experimentMode === '{{ $val }}' ? 'border-violet-500' : 'border-slate-300'">
-                                        <div class="w-2 h-2 rounded-full bg-violet-500 transition-opacity"
-                                             :class="experimentMode === '{{ $val }}' ? 'opacity-100' : 'opacity-0'"></div>
-                                    </div>
-                                    <span class="text-sm font-bold text-slate-900">{{ $label }}</span>
-                                </div>
-                                <p class="text-xs text-slate-500 leading-relaxed">{{ $desc }}</p>
+            <div class="flex items-center gap-4 text-sm">
+                <label class="flex items-center gap-1.5"><input type="radio" value="auto" x-model="selectionMode" class="text-violet-600"> Tam otonom seçim</label>
+                <label class="flex items-center gap-1.5"><input type="radio" value="manual" x-model="selectionMode" class="text-violet-600"> Ara ve adayı ben seçeyim</label>
+            </div>
+
+            {{-- Manual candidate list --}}
+            <template x-if="selectionMode === 'manual'">
+                <div class="space-y-3">
+                    <button type="button" class="btn-secondary" @click="search()" :disabled="busy || query.trim().length < 5">
+                        <span x-text="busy && busyLabel === 'search' ? 'Aranıyor…' : 'Adayları ara'"></span>
+                    </button>
+                    <template x-if="searchResult">
+                        <div class="border border-gray-100 rounded-lg">
+                            <div class="px-4 py-2 bg-gray-50 text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
+                                <span x-text="'Durum: ' + searchResult.status"></span>
+                                <span x-text="'İngilizce terimler: ' + ((searchResult.intent?.keywords || []).join(', ') || '—')"></span>
+                                <span x-text="'LLM çağrısı: ' + searchResult.llm_calls_used"></span>
+                                <template x-if="searchResult.llm_intent_degraded"><span class="text-amber-700">LLM kullanılamadı — deterministik niyet</span></template>
                             </div>
-                        </label>
-                        @endforeach
-                    </div>
-                </div>
-
-                {{-- Max attempts & random seed --}}
-                <div class="grid grid-cols-2 gap-4 mb-5">
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-1.5">Maksimum Deneme</label>
-                        <select x-model="maxAttempts" name="max_attempts_select"
-                            class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white">
-                            @foreach([1,2,3,5,10] as $n)
-                            <option value="{{ $n }}">{{ $n }} deneme</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-1.5">Rastgele Tohum</label>
-                        <input type="number" x-model="randomSeed" name="random_seed_input"
-                            min="0" max="99999"
-                            class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 focus:bg-white">
-                    </div>
-                </div>
-
-                {{-- Checkboxes --}}
-                <div class="space-y-3 mb-5">
-                    <label class="flex items-center gap-3 cursor-pointer p-3 rounded-xl hover:bg-slate-50 transition-colors">
-                        <input type="checkbox" name="monitor_split" x-model="monitorSplit"
-                               class="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500">
-                        <div>
-                            <div class="text-sm font-medium text-slate-900">Ayırma Doğruluğu İzle</div>
-                            <div class="text-xs text-slate-500">Train/validation ayrımı doğruluğunu takip et</div>
+                            <template x-if="searchResult.error && !searchResult.candidates.length">
+                                <p class="p-4 text-sm text-amber-800" x-text="searchResult.error"></p>
+                            </template>
+                            <ul class="divide-y divide-gray-50 max-h-80 overflow-y-auto">
+                                <template x-for="c in searchResult.candidates" :key="c.source + c.source_id">
+                                    <li class="px-4 py-2.5 flex items-start gap-3">
+                                        <input type="radio" name="candidate" class="mt-1 text-violet-600" :value="c.source + ':' + c.source_id" x-model="chosenCandidate">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="text-sm font-medium text-gray-900" x-text="c.name"></div>
+                                            <div class="text-[11px] text-gray-500" x-text="c.source + ':' + c.source_id + ' · ' + (c.row_count ?? '?') + ' satır × ' + (c.feature_count ?? '?') + ' özellik · hedef: ' + (c.default_target || '—')"></div>
+                                            <div class="text-[11px] text-violet-700" x-show="assessment(c)" x-text="assessment(c)"></div>
+                                        </div>
+                                    </li>
+                                </template>
+                            </ul>
+                            <template x-if="(searchResult.rejected_candidates || []).length">
+                                <details class="px-4 py-2 border-t border-gray-100">
+                                    <summary class="text-[11px] text-gray-500 cursor-pointer" x-text="'Reddedilen adaylar (' + searchResult.rejected_candidates.length + ')'"></summary>
+                                    <ul class="text-[11px] text-gray-500 mt-1 max-h-32 overflow-y-auto">
+                                        <template x-for="(r, i) in searchResult.rejected_candidates" :key="i"><li x-text="r.name + ' [' + r.stage + ']: ' + r.reason"></li></template>
+                                    </ul>
+                                </details>
+                            </template>
                         </div>
-                    </label>
-                    <label class="flex items-center gap-3 cursor-pointer p-3 rounded-xl hover:bg-slate-50 transition-colors">
-                        <input type="checkbox" name="deterministic_split" x-model="deterministicSplit"
-                               class="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500">
-                        <div>
-                            <div class="text-sm font-medium text-slate-900">Deterministic Ayırma Ekle</div>
-                            <div class="text-xs text-slate-500">Yeniden üretilebilirlik için sabit tohum kullan</div>
-                        </div>
-                    </label>
+                    </template>
                 </div>
+            </template>
+        </div>
 
-                <div class="flex items-center justify-between">
-                    <button type="button" @click="prevStep()" class="btn-secondary">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
-                        </svg>
-                        Geri
-                    </button>
-                    {{-- Submit is in right sidebar --}}
-                    <span class="text-xs text-slate-400">Sağ panelden analizi başlatın</span>
+        {{-- PATH B --}}
+        <div class="card p-6 space-y-5" x-show="path === 'dataset'">
+            <div class="flex items-center gap-4 text-sm">
+                <label class="flex items-center gap-1.5"><input type="radio" value="registered" x-model="datasetSource" class="text-violet-600"> Kayıtlı veri seti</label>
+                <label class="flex items-center gap-1.5"><input type="radio" value="upload" x-model="datasetSource" class="text-violet-600"> CSV yükle</label>
+            </div>
+
+            <template x-if="datasetSource === 'registered'">
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Veri seti</label>
+                    <select x-model="datasetId" @change="loadPreview()" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                        <option value="">Seçiniz…</option>
+                        <template x-for="d in datasets" :key="d.id">
+                            <option :value="d.id" :disabled="!d.file_available"
+                                    x-text="'#' + d.id + ' — ' + d.name + ' (' + (d.row_count ?? '?') + '×' + (d.column_count ?? '?') + ', ' + d.source + ')' + (d.file_available ? '' : ' — dosya yok')"></option>
+                        </template>
+                    </select>
+                </div>
+            </template>
+
+            <template x-if="datasetSource === 'upload'">
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">CSV dosyası (en fazla 50 MB)</label>
+                    <input type="file" accept=".csv,text/csv" x-ref="file" @change="uploadFile()" class="block w-full text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-violet-50 file:text-violet-700">
+                    <p class="text-[11px] text-gray-400 mt-1" x-show="busy && busyLabel === 'upload'">Yükleniyor ve doğrulanıyor…</p>
+                </div>
+            </template>
+
+            <template x-if="preview">
+                <div class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">Hedef değişken</label>
+                            <select x-model="target" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                                <option value="">Seçiniz…</option>
+                                <template x-for="c in preview.columns" :key="c.name">
+                                    <option :value="c.name" x-text="c.name + ' (' + c.dtype + ', ' + c.unique_count + ' benzersiz)' + (c.name === preview.default_target ? ' — önerilen' : '')"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">Görev türü</label>
+                            <select x-model="taskType" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                                <option value="">Otomatik tespit</option>
+                                <option value="classification">Sınıflandırma</option>
+                                <option value="regression">Regresyon</option>
+                            </select>
+                            <p class="text-[11px] text-gray-400 mt-1" x-show="targetColumn()" x-text="'Hedef için önerilen: ' + (targetColumn()?.suggested_task_type === 'regression' ? 'regresyon' : 'sınıflandırma')"></p>
+                        </div>
+                    </div>
+                    <div class="text-[11px] text-gray-500">
+                        <span x-text="preview.rows + ' satır, ' + preview.columns.length + ' sütun.'"></span>
+                        <a class="text-violet-600 hover:underline ml-2" :href="@js(url('/datasets')) + '/' + datasetId + '/profile'" x-show="datasetId">Veri profilini aç →</a>
+                    </div>
+                    <div class="overflow-x-auto border border-gray-100 rounded-lg">
+                        <table class="text-[11px] w-full">
+                            <thead class="bg-gray-50"><tr>
+                                <template x-for="col in preview.preview.columns" :key="col"><th class="px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap" :class="col === target ? 'text-violet-700' : ''" x-text="col"></th></template>
+                            </tr></thead>
+                            <tbody>
+                                <template x-for="(row, i) in preview.preview.rows.slice(0, 5)" :key="i">
+                                    <tr class="border-t border-gray-50"><template x-for="(cell, j) in row" :key="j"><td class="px-2 py-1 whitespace-nowrap text-gray-700" x-text="cell ?? '∅'"></td></template></tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        {{-- Shared run settings --}}
+        <div class="card p-6 space-y-4">
+            <h2 class="text-sm font-semibold text-gray-900">Deney ayarları</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <template x-for="m in modes" :key="m.value">
+                    <label class="border rounded-lg p-3 cursor-pointer transition"
+                           :class="mode === m.value ? 'border-violet-500 bg-violet-50/40' : 'border-gray-200 hover:border-violet-200'">
+                        <div class="flex items-center gap-2">
+                            <input type="radio" :value="m.value" x-model="mode" class="text-violet-600">
+                            <span class="text-sm font-medium text-gray-900" x-text="m.title"></span>
+                        </div>
+                        <p class="text-[11px] text-gray-500 mt-1" x-text="m.desc"></p>
+                    </label>
+                </template>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Maksimum deneme (C/D)</label>
+                    <input type="number" min="1" max="5" x-model.number="maxAttempts" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Rastgele tohum</label>
+                    <input type="number" min="0" x-model.number="seed" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">LLM modu</label>
+                    <select x-model="llmMode" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                        <option value="auto">Gemini (yapılandırılmış sağlayıcı)</option>
+                        <option value="deterministic">Deterministik (LLM yok — açıkça etiketlenir)</option>
+                    </select>
                 </div>
             </div>
-        </form>
+
+            <template x-if="error">
+                <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" x-text="error"></div>
+            </template>
+
+            <div class="flex items-center justify-end gap-3 pt-2">
+                <span class="text-[11px] text-gray-400" x-text="submitHint()"></span>
+                <button type="button" class="btn-primary" @click="submit()" :disabled="busy || !canSubmit()"
+                        :class="(busy || !canSubmit()) ? 'opacity-50 cursor-not-allowed' : ''">
+                    <span x-text="busy && busyLabel === 'start' ? 'Başlatılıyor…' : (busy && busyLabel === 'register' ? 'Aday doğrulanıyor…' : 'Analizi başlat')"></span>
+                </button>
+            </div>
+        </div>
     </div>
 
-    {{-- RIGHT: Config panel --}}
-    <div class="lg:col-span-1">
-        <div class="card p-5 sticky top-24">
-            <h3 class="font-semibold text-slate-900 mb-4 text-sm">Analiz Yapılandırma</h3>
-
-            <div class="space-y-3 mb-5">
-                <div class="flex items-center justify-between py-2 border-b border-slate-100">
-                    <span class="text-xs text-slate-500">Deney Modu</span>
-                    <span class="text-xs font-bold px-2 py-0.5 rounded"
-                          :class="{
-                              'bg-slate-100 text-slate-700': experimentMode === 'A',
-                              'bg-violet-100 text-violet-700': experimentMode === 'B',
-                              'bg-purple-100 text-purple-700': experimentMode === 'C',
-                              'bg-green-100 text-green-700': experimentMode === 'D'
-                          }"
-                          x-text="'Mod ' + experimentMode"></span>
-                </div>
-                <div class="flex items-center justify-between py-2 border-b border-slate-100">
-                    <span class="text-xs text-slate-500">Problem Tipi</span>
-                    <span class="text-xs font-semibold text-slate-900 capitalize" x-text="problemType === 'classification' ? 'Sınıflandırma' : 'Regresyon'"></span>
-                </div>
-                <div class="flex items-center justify-between py-2 border-b border-slate-100">
-                    <span class="text-xs text-slate-500">Hedef Değişken</span>
-                    <span class="text-xs font-mono font-semibold text-slate-900" x-text="targetColumn || '—'"></span>
-                </div>
-                <div class="flex items-center justify-between py-2 border-b border-slate-100">
-                    <span class="text-xs text-slate-500">Veri Kaynağı</span>
-                    <span class="text-xs font-semibold text-slate-900" x-text="fileName ? fileName : (sourceType === 'agent' ? 'Ajan Araştırması' : 'Yükleme Bekleniyor')"></span>
-                </div>
-                <div class="flex items-center justify-between py-2 border-b border-slate-100">
-                    <span class="text-xs text-slate-500">Max Deneme</span>
-                    <span class="text-xs font-semibold text-slate-900" x-text="maxAttempts"></span>
-                </div>
-                <div class="flex items-center justify-between py-2">
-                    <span class="text-xs text-slate-500">Rastgele Tohum</span>
-                    <span class="text-xs font-mono font-semibold text-slate-900" x-text="randomSeed"></span>
-                </div>
-            </div>
-
-            {{-- Agent pipeline visualization --}}
-            <div class="bg-slate-50 rounded-xl p-3 mb-5">
-                <div class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2.5">Ajan Pipeline</div>
-                <div class="space-y-1.5">
-                    @foreach([
-                        ['bg-violet-500', 'Research Agent'],
-                        ['bg-purple-500', 'Preprocessing Agent'],
-                        ['bg-green-500', 'Evaluation Agent'],
-                    ] as [$color, $name])
-                    <div class="flex items-center gap-2">
-                        <div class="w-2 h-2 rounded-full {{ $color }} flex-shrink-0"></div>
-                        <span class="text-xs text-slate-600">{{ $name }}</span>
-                    </div>
-                    @if(!$loop->last)
-                    <div class="ml-1 w-px h-2 bg-slate-300 ml-[3px]"></div>
-                    @endif
-                    @endforeach
-                </div>
-            </div>
-
-            {{-- Start button --}}
-            <button type="submit" form="analysisForm"
-                    :disabled="!targetColumn.trim()"
-                    :class="!targetColumn.trim() ? 'opacity-50 cursor-not-allowed' : ''"
-                    class="w-full btn-primary justify-center py-3">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-                </svg>
-                Analizi Başlat
-            </button>
-
-            <a href="{{ route('dashboard') }}" class="btn-secondary w-full justify-center mt-2">
-                İptal
-            </a>
-
-            <p class="text-[10px] text-slate-400 text-center mt-3 leading-relaxed">
-                Deterministik seed=42 ile çalışır. Fırat Üniversitesi ADI projesi akademik standartları.
-            </p>
+    {{-- Right info column --}}
+    <div class="space-y-5">
+        <div class="card p-5">
+            <h3 class="text-sm font-semibold text-gray-900 mb-3">İş akışı</h3>
+            <ol class="text-xs text-gray-600 space-y-2 list-decimal list-inside">
+                <li x-show="path === 'research'">Research Agent: niyet çıkarma, OpenML/UCI arama, filtreleme, sıralama, güvenli indirme ve doğrulama</li>
+                <li>Analysis Agent: eğitim/test bölme (%80/%20), eğitim profilinden analiz, sütun filtreleme</li>
+                <li>Deneyim belleği (yalnızca Mod D): benzer geçmiş deneyimlerin geri çağrılması</li>
+                <li>Strateji → ön işleme → model (LogisticRegression / Ridge) → K-katlı CV</li>
+                <li>Evaluation Agent: geri bildirim ve öz-düzeltme (en fazla 5 deneme, 2 iyileşmeyen denemede durma)</li>
+                <li>En iyi strateji ile held-out test (yalnızca nihai rapor için)</li>
+            </ol>
+        </div>
+        <div class="card p-5 text-xs text-gray-600 space-y-2">
+            <h3 class="text-sm font-semibold text-gray-900">Bütçeler</h3>
+            <p>İş akışı başına en fazla <strong>15</strong> LLM sağlayıcı çağrısı; araştırma en fazla 2 çağrı kullanır ve bu bütçeden düşülür. SDK otomatik tekrar denemeleri kapalıdır.</p>
+            <p>A/B/C/D toplu karşılaştırmada veri seti bir kez keşfedilir; her mod aynı veri, hedef, tohum ve bölme ile çalışır.</p>
         </div>
     </div>
 </div>
-
 @endsection
+
+@push('scripts')
+<script>
+function newAnalysis(datasets, preselected) {
+    return {
+        datasets,
+        path: preselected ? 'dataset' : 'research',
+        query: '',
+        taskType: '',
+        sources: ['openml', 'uci'],
+        constraints: { row_count_min: '', row_count_max: '', feature_count_min: '', feature_count_max: '' },
+        constraintFields: [
+            { key: 'row_count_min', label: 'Min satır' }, { key: 'row_count_max', label: 'Maks satır' },
+            { key: 'feature_count_min', label: 'Min özellik' }, { key: 'feature_count_max', label: 'Maks özellik' },
+        ],
+        selectionMode: 'auto',
+        searchResult: null,
+        chosenCandidate: '',
+        datasetSource: 'registered',
+        datasetId: preselected ? String(preselected) : '',
+        preview: null,
+        target: '',
+        mode: 'D',
+        maxAttempts: 5,
+        seed: 42,
+        llmMode: 'auto',
+        busy: false,
+        busyLabel: '',
+        error: null,
+        modes: [
+            { value: 'A', title: 'Mod A — Sabit temel', desc: 'Sabit ön işleme (medyan/en sık, standart ölçekleme, one-hot). LLM ve bellek yok, 1 deneme.' },
+            { value: 'B', title: 'Mod B — Kural tabanlı', desc: 'Eğitim profilinden deterministik kural seçimi. LLM ve bellek yok, 1 deneme.' },
+            { value: 'C', title: 'Mod C — LLM + geri bildirim', desc: 'LLM strateji önerir, CV geri bildirimiyle öz-düzeltme. Belleği okumaz; deneyim kaydeder.' },
+            { value: 'D', title: 'Mod D — LLM + bellek', desc: 'Benzer geçmiş deneyimleri geri çağırır, LLM ile birleştirir. Belleği okur ve yazar.' },
+            { value: 'ALL', title: 'A/B/C/D karşılaştırma', desc: 'Aynı veri seti ve tohum ile dört modu sırayla çalıştırır (C ve D LLM bütçesi kullanır).' },
+        ],
+
+        init() {
+            if (this.datasetId) { this.loadPreview(); }
+        },
+
+        targetColumn() {
+            return this.preview?.columns.find(c => c.name === this.target);
+        },
+
+        assessment(c) {
+            const a = (this.searchResult?.candidate_assessments || []).find(x => x.candidate_id === c.source + '_' + c.source_id);
+            return a ? ('LLM ilgililik ' + adi.fmt(a.relevance_score, 2) + (a.reasoning ? ' — ' + a.reasoning : '')) : '';
+        },
+
+        async loadPreview() {
+            this.preview = null;
+            this.target = '';
+            this.error = null;
+            if (!this.datasetId) { return; }
+            const res = await adi.request(@js(url('/api/datasets')) + '/' + this.datasetId + '/preview');
+            if (!res.ok) {
+                this.error = res.data?.error || 'Önizleme alınamadı.';
+                return;
+            }
+            this.preview = res.data;
+            this.target = res.data.default_target || '';
+        },
+
+        async uploadFile() {
+            const file = this.$refs.file?.files?.[0];
+            if (!file) { return; }
+            if (file.size > 50 * 1024 * 1024) {
+                this.error = 'Dosya 50 MB sınırını aşıyor.';
+                return;
+            }
+            this.busy = true; this.busyLabel = 'upload'; this.error = null;
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await adi.request(@js(route('api.datasets.upload')), { method: 'POST', body: fd, form: true, timeoutMs: 120000 });
+            this.busy = false;
+            if (!res.ok) {
+                this.error = res.data?.error || 'Yükleme başarısız.';
+                return;
+            }
+            this.datasets.unshift(res.data);
+            this.datasetId = String(res.data.id);
+            await this.loadPreview();
+        },
+
+        async search() {
+            this.busy = true; this.busyLabel = 'search'; this.error = null; this.searchResult = null; this.chosenCandidate = '';
+            const res = await adi.request(@js(route('api.research.search')), {
+                method: 'POST', timeoutMs: 150000,
+                body: { query: this.query.trim(), llm_mode: this.llmMode, sources: this.sources, constraints: this.cleanConstraints() },
+            });
+            this.busy = false;
+            if (!res.ok) {
+                this.error = res.data?.error || 'Arama başarısız.';
+                return;
+            }
+            this.searchResult = { candidates: [], ...res.data };
+        },
+
+        cleanConstraints() {
+            const out = {};
+            for (const [k, v] of Object.entries(this.constraints)) {
+                if (v !== '' && v !== null && Number(v) > 0) { out[k] = Number(v); }
+            }
+            if (this.taskType) { out.task_type = this.taskType; }
+            return out;
+        },
+
+        canSubmit() {
+            if (this.path === 'research') {
+                if (this.query.trim().length < 5 || !this.sources.length) { return false; }
+                return this.selectionMode === 'auto' || !!this.chosenCandidate;
+            }
+            return !!this.datasetId && !!this.target;
+        },
+
+        submitHint() {
+            if (this.path === 'research' && this.selectionMode === 'manual' && !this.chosenCandidate) { return 'Önce aday arayıp seçin.'; }
+            if (this.path === 'dataset' && !this.target) { return 'Veri seti ve hedef sütun seçin.'; }
+            return '';
+        },
+
+        async submit() {
+            if (this.busy || !this.canSubmit()) { return; }
+            this.error = null;
+            const base = { experiment_mode: this.mode, max_attempts: this.maxAttempts, random_seed: this.seed, llm_mode: this.llmMode };
+            let body;
+
+            if (this.path === 'research' && this.selectionMode === 'auto') {
+                const constraints = this.cleanConstraints();
+                delete constraints.task_type;
+                body = { ...base, query: this.query.trim(), sources: this.sources, constraints };
+                if (this.taskType) { body.task_type = this.taskType; }
+            } else if (this.path === 'research') {
+                const [source, sourceId] = this.chosenCandidate.split(':');
+                const cand = this.searchResult.candidates.find(c => c.source === source && String(c.source_id) === sourceId);
+                this.busy = true; this.busyLabel = 'register';
+                const reg = await adi.request(@js(route('api.research.register')), {
+                    method: 'POST', timeoutMs: 150000,
+                    body: { source, source_id: sourceId, name: cand?.name, intent: this.searchResult.intent || null },
+                });
+                if (!reg.ok || reg.data?.status !== 'success') {
+                    this.busy = false;
+                    this.error = reg.data?.error || 'Seçilen aday doğrulamadan geçemedi.';
+                    return;
+                }
+                body = { ...base, dataset_id: reg.data.dataset_id, target: reg.data.suggested_target || undefined, task_type: this.taskType || this.searchResult.intent?.task_type || undefined };
+                if (!body.target) {
+                    this.busy = false;
+                    this.path = 'dataset';
+                    this.datasetSource = 'registered';
+                    this.datasets.unshift({ id: reg.data.dataset_id, name: reg.data.dataset_name, row_count: reg.data.row_count, column_count: reg.data.column_count, source: reg.data.source, file_available: true });
+                    this.datasetId = String(reg.data.dataset_id);
+                    await this.loadPreview();
+                    this.error = 'Veri seti kaydedildi ancak hedef sütun belirlenemedi; lütfen hedefi seçin.';
+                    return;
+                }
+            } else {
+                body = { ...base, dataset_id: Number(this.datasetId), target: this.target };
+                if (this.taskType) { body.task_type = this.taskType; }
+            }
+
+            this.busy = true; this.busyLabel = 'start';
+            const res = await adi.request(@js(route('api.jobs.start')), { method: 'POST', body, timeoutMs: 30000 });
+            if (!res.ok) {
+                this.busy = false;
+                this.error = res.data?.error || 'Analiz başlatılamadı.';
+                return;
+            }
+            window.location.href = @js(url('/analysis')) + '/' + res.data.job_id + '/workspace';
+        },
+    };
+}
+</script>
+@endpush

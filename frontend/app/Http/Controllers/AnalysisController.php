@@ -16,7 +16,7 @@ class AnalysisController extends Controller
     {
         $datasets = [];
         try {
-            $datasets = $this->api->getDatasets(['limit' => 50]);
+            $datasets = $this->api->getDatasets(['limit' => 100]);
         } catch (\Throwable) {
         }
 
@@ -29,7 +29,9 @@ class AnalysisController extends Controller
             'file' => ['required', 'file', 'mimes:csv,txt', 'max:51200'],
             'target' => ['required', 'string', 'max:100'],
             'experiment_mode' => ['required', 'in:A,B,C,D'],
-            'max_attempts' => ['required', 'integer', 'min:1', 'max:10'],
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:5'],
+            'task_type' => ['nullable', 'in:classification,regression'],
+            'llm_mode' => ['nullable', 'in:auto,deterministic'],
         ]);
 
         $file = $request->file('file');
@@ -38,7 +40,11 @@ class AnalysisController extends Controller
             'experiment_mode' => $request->experiment_mode,
             'max_attempts' => (int) $request->max_attempts,
             'random_seed' => (int) $request->input('random_seed', 42),
+            'llm_mode' => $request->input('llm_mode', 'auto'),
         ];
+        if ($request->filled('task_type')) {
+            $params['task_type'] = $request->input('task_type');
+        }
 
         try {
             $result = $this->api->runAsync(
@@ -63,6 +69,23 @@ class AnalysisController extends Controller
     public function workspace(string $jobId): View
     {
         return view('analysis.workspace', compact('jobId'));
+    }
+
+    /**
+     * Opens the most recent workflow job of the current user, if any.
+     */
+    public function latestWorkspace(): RedirectResponse
+    {
+        try {
+            $jobs = $this->api->getJobs(['limit' => 1]);
+            if (! empty($jobs[0]['job_id'])) {
+                return redirect()->route('analysis.workspace', $jobs[0]['job_id']);
+            }
+        } catch (\Throwable) {
+            return redirect()->route('analysis.history')->with('error', 'Backend servisine ulaşılamadı.');
+        }
+
+        return redirect()->route('analysis.create')->with('error', 'Henüz başlatılmış bir iş yok. Yeni bir analiz başlatın.');
     }
 
     public function jobStatus(string $jobId): JsonResponse
@@ -104,16 +127,31 @@ class AnalysisController extends Controller
     public function history(Request $request): View|RedirectResponse
     {
         $runs = [];
+        $jobs = [];
+        $total = 0;
         $error = null;
-        $statusFilter = $request->query('status', '');
+        $perPage = 20;
+        $filters = [
+            'status' => (string) $request->query('status', ''),
+            'experiment_mode' => in_array($request->query('mode'), ['A', 'B', 'C', 'D'], true) ? $request->query('mode') : '',
+            'q' => mb_substr((string) $request->query('q', ''), 0, 100),
+            'dataset_id' => ctype_digit((string) $request->query('dataset_id', '')) ? (int) $request->query('dataset_id') : null,
+        ];
+        $statusFilter = $filters['status'];
+        $page = max(1, (int) $request->query('page', 1));
 
-        $params = ['limit' => 20, 'offset' => (int) $request->query('offset', 0)];
-        if ($statusFilter) {
-            $params['status'] = $statusFilter;
-        }
+        $params = array_filter($filters, fn ($v) => $v !== '' && $v !== null);
+        $params = array_merge($params, ['limit' => $perPage, 'offset' => ($page - 1) * $perPage]);
 
         try {
             $runs = $this->api->getRuns($params);
+            $total = (int) ($this->api->getRunStats(array_diff_key($params, ['limit' => 1, 'offset' => 1]))['total'] ?? count($runs));
+            if ($page === 1 && ! array_filter($filters)) {
+                $jobs = array_values(array_filter(
+                    $this->api->getJobs(['limit' => 10]),
+                    fn ($job) => in_array($job['status'], ['running', 'failed', 'interrupted'], true) && empty($job['run_id'])
+                ));
+            }
         } catch (\Throwable $e) {
             $status = method_exists($e, 'response') ? $e->response?->status() : 0;
             if ($status === 401) {
@@ -126,7 +164,9 @@ class AnalysisController extends Controller
                 : 'Analiz geçmişi alınamadı. (HTTP '.$status.')';
         }
 
-        return view('analysis.history', compact('runs', 'error', 'statusFilter'));
+        $lastPage = max(1, (int) ceil($total / $perPage));
+
+        return view('analysis.history', compact('runs', 'jobs', 'error', 'statusFilter', 'filters', 'page', 'lastPage', 'total'));
     }
 
     public function apiRuns(Request $request): JsonResponse

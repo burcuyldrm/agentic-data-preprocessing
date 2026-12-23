@@ -15,9 +15,9 @@ class ApiClient
         $this->baseUrl = rtrim(config('services.api.base_url', 'http://localhost:8000'), '/');
     }
 
-    protected function request(): PendingRequest
+    protected function request(int $timeout = 30): PendingRequest
     {
-        $r = Http::baseUrl($this->baseUrl)->timeout(30)->acceptJson();
+        $r = Http::baseUrl($this->baseUrl)->timeout($timeout)->connectTimeout(5)->acceptJson();
         $token = Session::get('api_token');
         if ($token) {
             $r = $r->withToken($token);
@@ -112,5 +112,89 @@ class ApiClient
     public function getMemory(array $params = []): array
     {
         return $this->request()->get('/memory', $params)->throw()->json() ?? [];
+    }
+
+    /**
+     * Generic JSON GET against an allow-listed backend path.
+     *
+     * @return array<mixed>
+     */
+    public function get(string $path, array $query = [], int $timeout = 30): array
+    {
+        return $this->request($timeout)->get($path, $query)->throw()->json() ?? [];
+    }
+
+    /**
+     * Generic JSON POST against an allow-listed backend path.
+     *
+     * @return array<mixed>
+     */
+    public function postJson(string $path, array $body = [], int $timeout = 30): array
+    {
+        return $this->request($timeout)->asJson()->post($path, $body)->throw()->json() ?? [];
+    }
+
+    /** @return array<string,mixed> */
+    public function startWorkflow(array $body): array
+    {
+        return $this->postJson('/analysis/jobs', $body);
+    }
+
+    /** @return array<string,mixed> */
+    public function getJobWithEvents(string $jobId, int $after = 0): array
+    {
+        return $this->get("/analysis/status/{$jobId}", ['include_events' => 'true', 'after' => $after], 15);
+    }
+
+    /** @return array<string,mixed> */
+    public function uploadDataset(string $filePath, string $originalName): array
+    {
+        return $this->request(60)
+            ->attach('file', (string) file_get_contents($filePath), $originalName)
+            ->post('/datasets/upload')
+            ->throw()
+            ->json() ?? [];
+    }
+
+    /** @return array<string,mixed> */
+    public function getRunStats(array $params = []): array
+    {
+        return $this->get('/analysis/runs/stats', $params);
+    }
+
+    /** @return array<int,array<string,mixed>> */
+    public function compareRuns(array $params = []): array
+    {
+        return $this->get('/analysis/runs/compare', $params);
+    }
+
+    /** @return array<string,mixed> */
+    public function exportRun(int $id): array
+    {
+        return $this->get("/analysis/runs/{$id}/export", [], 30);
+    }
+
+    /** @return array<string,mixed> */
+    public function getExperienceStats(): array
+    {
+        return $this->get('/memory/experiences/stats');
+    }
+
+    /** @return array<string,mixed> */
+    public function getExperiences(array $params = []): array
+    {
+        return $this->get('/memory/experiences', $params);
+    }
+
+    /** @return array<string,mixed> */
+    public function getSystemStatus(): array
+    {
+        return $this->get('/system/status', [], 10);
+    }
+
+    /** @return array<int,array<string,mixed>> */
+    public function getJobs(array $params = []): array
+    {
+        return $this->get('/analysis/jobs', $params);
     }
 }

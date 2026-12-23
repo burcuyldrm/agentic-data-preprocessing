@@ -5,6 +5,9 @@ GET /analysis/runs                    — Kullanıcının analiz çalıştırmal
 GET /analysis/runs/{run_id}           — Tek çalıştırma detayı (denemeler + rapor).
 GET /analysis/runs/{run_id}/attempts  — Yalnızca denemeler listesi.
 GET /analysis/runs/{run_id}/report    — Yalnızca nihai rapor.
+GET /analysis/runs/stats              — Kullanıcının tüm çalıştırmaları için toplu istatistik.
+GET /analysis/runs/compare            — Aynı veri seti/tohum için A/B/C/D karşılaştırması.
+GET /analysis/runs/{run_id}/export    — Tam rapor (JSON indirme).
 """
 
 from __future__ import annotations
@@ -29,6 +32,17 @@ class RunSummary(BaseModel):
     id: int
     status: str
     experiment_mode: str
+    dataset_id:    Optional[int] = None
+    job_id:        Optional[str] = None
+    target_column: Optional[str] = None
+    llm_mode:      Optional[str] = None
+    random_seed:   Optional[int] = None
+    total_duration_seconds: Optional[float] = None
+    total_provider_calls:   int = 0
+    cv_secondary_score:     Optional[float] = None
+    final_test_secondary_score: Optional[float] = None
+    primary_metric: Optional[str] = None
+    memory_hit:     Optional[bool] = None
     dataset_name: Optional[str] = None
     dataset_rows:  Optional[int] = None
     task_type:     Optional[str] = None
@@ -60,6 +74,11 @@ class AttemptSummary(BaseModel):
     encoding_method:        Optional[str] = None
     outlier_handling:       Optional[str] = None
     feature_selection:      Optional[str] = None
+    decision_source:        Optional[str] = None
+    rationale:              Optional[str] = None
+    feedback:               Optional[dict] = None
+    metrics:                Optional[dict] = None
+    cv_scores_detail:       Optional[dict] = None
 
 
 class ReportDetail(BaseModel):
@@ -95,6 +114,20 @@ class RunDetail(BaseModel):
     error_message:    Optional[str] = None
     attempts:         list[AttemptSummary] = []
     report:           Optional[ReportDetail] = None
+    dataset_id:       Optional[int] = None
+    dataset_source:   Optional[str] = None
+    source_dataset_id: Optional[str] = None
+    job_id:           Optional[str] = None
+    target_column:    Optional[str] = None
+    llm_mode:         Optional[str] = None
+    termination_reason: Optional[str] = None
+    termination_label:  Optional[str] = None
+    user_request:     Optional[str] = None
+    extended_profile: Optional[dict] = None
+    protocol:         Optional[dict] = None
+    memory_retrieval: Optional[dict] = None
+    research:         Optional[dict] = None
+    events:           list[dict] = []
 
 
 # ---------------------------------------------------------------------------
@@ -113,14 +146,32 @@ _RUN_SELECT = """
         ar.started_at,
         ar.finished_at,
         ar.error_message,
+        ar.dataset_id,
+        ar.job_id,
+        ar.target_column,
+        ar.llm_mode,
+        ar.user_request,
+        ar.extended_profile,
+        ar.protocol_json,
+        ar.termination_reason AS run_termination_reason,
         d.name         AS dataset_name,
         d.row_count    AS dataset_rows,
         d.column_count AS dataset_columns,
-        dp.problem_type AS task_type,
+        d.source       AS dataset_source,
+        d.source_dataset_id,
+        COALESCE(ar.task_type, dp.problem_type) AS task_type,
         rpt.cv_primary_score,
         rpt.final_test_primary_score,
+        rpt.final_test_secondary_score,
         rpt.total_llm_calls,
-        rpt.termination_reason
+        rpt.total_provider_calls,
+        rpt.total_duration_seconds,
+        rpt.termination_reason,
+        (SELECT ea.cv_secondary_score FROM evaluation_attempts ea
+          WHERE ea.analysis_run_id = ar.id AND ea.cv_primary_score = rpt.cv_primary_score
+          ORDER BY ea.attempt_number LIMIT 1) AS cv_secondary_score,
+        (SELECT mr.hit FROM memory_retrievals mr WHERE mr.analysis_run_id = ar.id
+          ORDER BY mr.id DESC LIMIT 1) AS memory_hit
     FROM analysis_runs ar
     LEFT JOIN datasets         d   ON ar.dataset_id = d.id
     LEFT JOIN dataset_profiles dp  ON ar.dataset_id = dp.dataset_id
@@ -139,6 +190,11 @@ _ATTEMPT_SELECT = """
         ea.llm_call_count,
         ea.status,
         ea.error_message,
+        ea.decision_source,
+        ea.rationale,
+        ea.feedback_json,
+        ea.metrics_json,
+        ea.cv_scores_detail,
         ps.imputation_numeric,
         ps.imputation_categorical,
         ps.scaling_method,
@@ -152,18 +208,39 @@ _ATTEMPT_SELECT = """
 """
 
 
+def _loads(value) -> Optional[dict]:
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
 def _row_to_summary(r: sqlite3.Row) -> RunSummary:
+    task = r["task_type"]
     return RunSummary(
         id=r["id"],
         status=r["status"],
         experiment_mode=r["experiment_mode"],
+        dataset_id=r["dataset_id"],
+        job_id=r["job_id"],
+        target_column=r["target_column"],
+        llm_mode=r["llm_mode"],
+        random_seed=r["random_seed"],
+        total_duration_seconds=r["total_duration_seconds"],
+        total_provider_calls=r["total_provider_calls"] or 0,
+        cv_secondary_score=r["cv_secondary_score"],
+        final_test_secondary_score=r["final_test_secondary_score"],
+        primary_metric=("macro_f1" if task == "classification" else "rmse") if task else None,
+        memory_hit=bool(r["memory_hit"]) if r["memory_hit"] is not None else None,
         dataset_name=r["dataset_name"],
         dataset_rows=r["dataset_rows"],
         task_type=r["task_type"],
         cv_primary_score=r["cv_primary_score"],
         final_test_primary_score=r["final_test_primary_score"],
         total_llm_calls=r["total_llm_calls"] or 0,
-        termination_reason=r["termination_reason"],
+        termination_reason=r["termination_reason"] or r["run_termination_reason"],
         attempt_count=r["attempt_count"],
         max_attempts=r["max_attempts"],
         started_at=r["started_at"],
@@ -191,6 +268,11 @@ def _attempt_rows_to_list(rows) -> list[AttemptSummary]:
             encoding_method=r["encoding_method"],
             outlier_handling=r["outlier_handling"],
             feature_selection=r["feature_selection"],
+            decision_source=r["decision_source"],
+            rationale=r["rationale"],
+            feedback=_loads(r["feedback_json"]),
+            metrics=_loads(r["metrics_json"]),
+            cv_scores_detail=_loads(r["cv_scores_detail"]),
         )
         for r in rows
     ]
@@ -263,6 +345,68 @@ def _fetch_report(conn: sqlite3.Connection, run_id: int) -> Optional[ReportDetai
     )
 
 
+def _run_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    from src.agents.evaluation_agent import TERMINATION_LABELS
+    from src.workflow.events import fetch_events
+
+    retrieval = conn.execute(
+        "SELECT id, hit, threshold, considered_count, result_json, created_at "
+        "FROM memory_retrievals WHERE analysis_run_id = ? ORDER BY id DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    memory = None
+    if retrieval:
+        memory = _loads(retrieval["result_json"]) or {}
+        memory.update({"retrieval_id": retrieval["id"], "created_at": retrieval["created_at"]})
+
+    research = None
+    events: list = []
+    if row["job_id"]:
+        job = conn.execute("SELECT research_json FROM async_jobs WHERE job_id = ?", (row["job_id"],)).fetchone()
+        if job and job["research_json"]:
+            research = _loads(job["research_json"])
+            if research:
+                research.pop("events", None)
+        events = fetch_events(conn, row["job_id"], 0, limit=1000)
+    termination = row["termination_reason"] or row["run_termination_reason"]
+    return {
+        "dataset_id": row["dataset_id"],
+        "dataset_source": row["dataset_source"],
+        "source_dataset_id": row["source_dataset_id"],
+        "job_id": row["job_id"],
+        "target_column": row["target_column"],
+        "llm_mode": row["llm_mode"],
+        "termination_reason": termination,
+        "termination_label": TERMINATION_LABELS.get(termination or "", termination),
+        "user_request": row["user_request"],
+        "extended_profile": _loads(row["extended_profile"]),
+        "protocol": _loads(row["protocol_json"]),
+        "memory_retrieval": memory,
+        "research": research,
+        "events": events,
+    }
+
+
+@router.get("/{run_id}/export")
+def export_run(
+    run_id: int,
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Tam analiz raporunu JSON olarak indirir (gerçek, kalıcı verilerden)."""
+    from fastapi.responses import JSONResponse
+    detail = get_run(run_id, current_user, conn)
+    payload = detail.model_dump()
+    payload["export_note"] = (
+        "CV metrikleri strateji seçiminde kullanıldı; held-out test metrikleri yalnızca "
+        "nihai değerlendirmedir ve seçime/belleğe geri beslenmemiştir."
+    )
+    return JSONResponse(
+        content=json.loads(json.dumps(payload, default=str)),
+        headers={"Content-Disposition": f'attachment; filename="adi-analysis-{run_id}.json"'},
+    )
+
+
 def _assert_run_owner(
     conn: sqlite3.Connection, run_id: int, user_id: int
 ) -> sqlite3.Row:
@@ -282,31 +426,161 @@ def _assert_run_owner(
 # Endpoint'ler
 # ---------------------------------------------------------------------------
 
+def _filters(user_id, run_status, dataset_id, experiment_mode, q) -> tuple[str, list]:
+    where_parts = ["ar.user_id = ?"]
+    params: list = [user_id]
+    if run_status:
+        where_parts.append("ar.status = ?")
+        params.append(run_status)
+    if dataset_id is not None:
+        where_parts.append("ar.dataset_id = ?")
+        params.append(dataset_id)
+    if experiment_mode:
+        where_parts.append("ar.experiment_mode = ?")
+        params.append(experiment_mode)
+    if q:
+        where_parts.append("(d.name LIKE ? OR ar.user_request LIKE ?)")
+        params += [f"%{q}%", f"%{q}%"]
+    return " AND ".join(where_parts), params
+
+
+@router.get("/stats")
+def run_stats(
+    run_status: Optional[str] = Query(None, alias="status"),
+    dataset_id: Optional[int] = Query(None),
+    experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
+    q: Optional[str] = Query(None, max_length=100),
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Kullanıcının TÜM çalıştırmaları için toplu sayımlar (son 10 kayıt değil)."""
+    where_sql, params = _filters(current_user["id"], run_status, dataset_id, experiment_mode, q)
+    row = conn.execute(
+        f"""
+        SELECT COUNT(*) AS total,
+               SUM(ar.status = 'completed') AS completed,
+               SUM(ar.status = 'running')   AS running,
+               SUM(ar.status = 'failed')    AS failed,
+               COUNT(DISTINCT ar.dataset_id) AS datasets
+        FROM analysis_runs ar LEFT JOIN datasets d ON d.id = ar.dataset_id
+        WHERE {where_sql}
+        """,
+        params,
+    ).fetchone()
+    by_mode = {
+        r["experiment_mode"]: r["n"]
+        for r in conn.execute(
+            f"SELECT ar.experiment_mode, COUNT(*) AS n FROM analysis_runs ar "
+            f"LEFT JOIN datasets d ON d.id = ar.dataset_id WHERE {where_sql} GROUP BY ar.experiment_mode",
+            params,
+        ).fetchall()
+    }
+    jobs = conn.execute(
+        "SELECT SUM(status = 'running') AS running, SUM(status = 'completed') AS completed, "
+        "SUM(status IN ('failed','interrupted')) AS failed, COUNT(*) AS total "
+        "FROM async_jobs WHERE user_id = ?",
+        (current_user["id"],),
+    ).fetchone()
+    return {
+        "total": row["total"] or 0,
+        "completed": row["completed"] or 0,
+        "running": row["running"] or 0,
+        "failed": row["failed"] or 0,
+        "datasets_analyzed": row["datasets"] or 0,
+        "by_mode": by_mode,
+        "jobs": {k: jobs[k] or 0 for k in ("running", "completed", "failed", "total")},
+    }
+
+
+@router.get("/compare")
+def compare_runs(
+    dataset_id: Optional[int] = Query(None),
+    random_seed: Optional[int] = Query(None),
+    current_user: dict       = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """
+    A/B/C/D karşılaştırması: her (veri seti, hedef, tohum) grubu için her
+    modun en son TAMAMLANMIŞ çalıştırması. Eksik modlar açıkça `null` döner;
+    hiçbir değer uydurulmaz.
+    """
+    where = ["ar.user_id = ?", "ar.status = 'completed'"]
+    params: list = [current_user["id"]]
+    if dataset_id is not None:
+        where.append("ar.dataset_id = ?")
+        params.append(dataset_id)
+    if random_seed is not None:
+        where.append("ar.random_seed = ?")
+        params.append(random_seed)
+    rows = conn.execute(
+        f"{_RUN_SELECT} WHERE {' AND '.join(where)} ORDER BY ar.id DESC",
+        params,
+    ).fetchall()
+    groups: dict = {}
+    for r in rows:
+        key = (r["dataset_id"], r["target_column"], r["random_seed"])
+        g = groups.setdefault(key, {
+            "dataset_id": r["dataset_id"], "dataset_name": r["dataset_name"],
+            "target_column": r["target_column"], "random_seed": r["random_seed"],
+            "task_type": r["task_type"],
+            "primary_metric": "macro_f1" if r["task_type"] == "classification" else "rmse",
+            "secondary_metric": "balanced_accuracy" if r["task_type"] == "classification" else "mae",
+            "higher_is_better": r["task_type"] == "classification",
+            "modes": {m: None for m in "ABCD"},
+        })
+        mode = r["experiment_mode"]
+        if g["modes"].get(mode) is None:
+            best = conn.execute(
+                "SELECT ps.imputation_numeric, ps.imputation_categorical, ps.scaling_method, "
+                "ps.encoding_method, ps.outlier_handling, ps.feature_selection "
+                "FROM analysis_reports rpt JOIN preprocessing_strategies ps ON ps.id = rpt.best_strategy_id "
+                "WHERE rpt.analysis_run_id = ?", (r["id"],)
+            ).fetchone()
+            g["modes"][mode] = {
+                "run_id": r["id"],
+                "cv_primary_score": r["cv_primary_score"],
+                "cv_secondary_score": r["cv_secondary_score"],
+                "final_test_primary_score": r["final_test_primary_score"],
+                "final_test_secondary_score": r["final_test_secondary_score"],
+                "attempts": r["attempt_count"],
+                "llm_calls": r["total_llm_calls"] or 0,
+                "provider_calls": r["total_provider_calls"] or 0,
+                "duration_seconds": r["total_duration_seconds"],
+                "termination_reason": r["termination_reason"],
+                "memory_hit": bool(r["memory_hit"]) if r["memory_hit"] is not None else None,
+                "llm_mode": r["llm_mode"],
+                "best_strategy": dict(best) if best else None,
+                "finished_at": r["finished_at"],
+            }
+    out = []
+    for g in groups.values():
+        g["completed_modes"] = [m for m, v in g["modes"].items() if v is not None]
+        g["complete"] = len(g["completed_modes"]) == 4
+        out.append(g)
+    return out
+
+
 @router.get("", response_model=list[RunSummary])
 def list_runs(
     limit:  int           = Query(20, ge=1, le=100),
     offset: int           = Query(0,  ge=0),
     run_status: Optional[str] = Query(None, alias="status"),
+    dataset_id: Optional[int] = Query(None),
+    experiment_mode: Optional[str] = Query(None, pattern="^[ABCD]$"),
+    q: Optional[str] = Query(None, max_length=100),
     current_user: dict            = Depends(get_current_user),
     conn: sqlite3.Connection      = Depends(get_db),
 ):
     """
     Kullanıcının analiz çalıştırmalarını son başlatılan önce gelecek şekilde listeler.
-    İsteğe bağlı `status` filtresi: pending | running | completed | failed | cancelled.
-    Sayfalama: limit/offset.
+    Filtreler: status, dataset_id, experiment_mode, q (veri seti adı / istek metni).
+    Sayfalama: limit/offset. Toplam sayı için GET /analysis/runs/stats.
     """
-    where_parts = ["ar.user_id = ?"]
-    params: list = [current_user["id"]]
-
-    if run_status:
-        where_parts.append("ar.status = ?")
-        params.append(run_status)
-
-    where_sql = " AND ".join(where_parts)
+    where_sql, params = _filters(current_user["id"], run_status, dataset_id, experiment_mode, q)
     params += [limit, offset]
 
     rows = conn.execute(
-        f"{_RUN_SELECT} WHERE {where_sql} ORDER BY ar.started_at DESC LIMIT ? OFFSET ?",
+        f"{_RUN_SELECT} WHERE {where_sql} ORDER BY ar.started_at DESC, ar.id DESC LIMIT ? OFFSET ?",
         params,
     ).fetchall()
 
@@ -332,8 +606,10 @@ def get_run(
 
     attempt_rows = conn.execute(_ATTEMPT_SELECT, (run_id,)).fetchall()
     report       = _fetch_report(conn, run_id)
+    extras       = _run_extras(conn, row)
 
     return RunDetail(
+        **extras,
         id=row["id"],
         status=row["status"],
         experiment_mode=row["experiment_mode"],

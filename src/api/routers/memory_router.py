@@ -3,6 +3,17 @@ Deneyim belleği okuma endpoint'leri.
 
 GET /memory        — Deneyim belleği girişlerini listeler.
 GET /memory/stats  — Toplam giriş, profil hash ve problem türü istatistikleri.
+GET /memory/experiences          — Deneme düzeyinde yapılandırılmış deneyimler (filtreli).
+GET /memory/experiences/stats    — Gerçek deneyim/geri çağırma sayıları.
+GET /memory/experiences/{id}     — Tek deneyim + benzerlik tanımlayıcıları.
+GET /memory/retrievals           — Bellek geri çağırma kayıtları (hit/miss, benzerlik).
+
+Paylaşım politikası: Deneyim belleği, deneysel bilginin birikmesi amacıyla
+kullanıcılar arasında PAYLAŞILAN bir bilgi tabanıdır. Yalnızca toplu profil
+tanımlayıcıları, strateji parametreleri ve CV metrikleri saklanır; ham veri,
+satır değerleri ve held-out test sonuçları saklanmaz. Geri çağırma
+kayıtları (memory_retrievals) yalnızca ilgili analizin sahibine gösterilir.
+Silme işlevi yoktur.
 """
 
 from __future__ import annotations
@@ -10,7 +21,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
@@ -177,3 +190,176 @@ def list_memory(
         )
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Yapılandırılmış deneyimler (memory_experiences)
+# ---------------------------------------------------------------------------
+
+def _exp_row(r) -> dict:
+    item = dict(r)
+    for key in ("profile_fingerprint", "characteristics", "strategy_json"):
+        try:
+            item[key] = json.loads(item[key]) if item.get(key) else None
+        except (TypeError, json.JSONDecodeError):
+            item[key] = None
+    item["strategy"] = item.pop("strategy_json")
+    item["is_best_in_run"] = bool(item.get("is_best_in_run"))
+    return item
+
+
+@router.get("/experiences/stats")
+def experience_stats(
+    current_user: dict           = Depends(get_current_user),
+    conn: sqlite3.Connection     = Depends(get_db),
+):
+    """Gerçek deneyim ve geri çağırma sayıları (hiçbir değer üretilmez)."""
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(status = 'success') AS successful,
+               SUM(status != 'success') AS failed,
+               COUNT(DISTINCT dataset_id) AS datasets,
+               COUNT(DISTINCT analysis_run_id) AS runs,
+               SUM(task_type = 'classification') AS classification,
+               SUM(task_type = 'regression') AS regression,
+               SUM(is_best_in_run) AS best_strategies
+        FROM memory_experiences
+        """
+    ).fetchone()
+    ret = conn.execute(
+        """
+        SELECT COUNT(*) AS total, SUM(mr.hit) AS hits
+        FROM memory_retrievals mr JOIN analysis_runs ar ON ar.id = mr.analysis_run_id
+        WHERE ar.user_id = ?
+        """,
+        (current_user["id"],),
+    ).fetchone()
+    total_ret = ret["total"] or 0
+    hits = ret["hits"] or 0
+    return {
+        "total": row["total"] or 0,
+        "successful": row["successful"] or 0,
+        "failed": row["failed"] or 0,
+        "datasets": row["datasets"] or 0,
+        "runs": row["runs"] or 0,
+        "classification": row["classification"] or 0,
+        "regression": row["regression"] or 0,
+        "best_strategies": row["best_strategies"] or 0,
+        "retrievals": total_ret,
+        "hits": hits,
+        "misses": total_ret - hits,
+        "sharing_policy": "shared_across_users_aggregate_only",
+    }
+
+
+@router.get("/experiences")
+def list_experiences(
+    limit:     int           = Query(25, ge=1, le=100),
+    offset:    int           = Query(0, ge=0),
+    task_type: Optional[str] = Query(None, pattern="^(classification|regression)$"),
+    status:    Optional[str] = Query(None, pattern="^(success|failed|invalid|rejected|failure)$"),
+    q:         Optional[str] = Query(None, max_length=100),
+    best_only: bool          = False,
+    current_user: dict           = Depends(get_current_user),
+    conn: sqlite3.Connection     = Depends(get_db),
+):
+    where: list[str] = []
+    params: list = []
+    if task_type:
+        where.append("me.task_type = ?")
+        params.append(task_type)
+    if status == "failure":
+        where.append("me.status != 'success'")
+    elif status:
+        where.append("me.status = ?")
+        params.append(status)
+    if q:
+        where.append("(d.name LIKE ? OR me.strategy_json LIKE ?)")
+        params += [f"%{q}%", f"%{q}%"]
+    if best_only:
+        where.append("me.is_best_in_run = 1")
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id {where_sql}",
+        params,
+    ).fetchone()[0]
+    rows = conn.execute(
+        f"""
+        SELECT me.*, d.name AS dataset_name, d.source AS dataset_source
+        FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id
+        {where_sql}
+        ORDER BY me.id DESC LIMIT ? OFFSET ?
+        """,
+        params + [limit, offset],
+    ).fetchall()
+    return {"total": total, "items": [_exp_row(r) for r in rows]}
+
+
+@router.get("/experiences/{experience_id}")
+def get_experience(
+    experience_id: int,
+    current_user: dict           = Depends(get_current_user),
+    conn: sqlite3.Connection     = Depends(get_db),
+):
+    row = conn.execute(
+        """
+        SELECT me.*, d.name AS dataset_name, d.source AS dataset_source
+        FROM memory_experiences me LEFT JOIN datasets d ON d.id = me.dataset_id
+        WHERE me.id = ?
+        """,
+        (experience_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Deneyim bulunamadı.")
+    item = _exp_row(row)
+    # Bu deneyimi geri çağıran (kullanıcıya ait) analizler
+    used_by = []
+    for r in conn.execute(
+        """
+        SELECT mr.analysis_run_id, mr.result_json, mr.created_at
+        FROM memory_retrievals mr JOIN analysis_runs ar ON ar.id = mr.analysis_run_id
+        WHERE ar.user_id = ? AND mr.hit = 1
+        ORDER BY mr.id DESC LIMIT 200
+        """,
+        (current_user["id"],),
+    ).fetchall():
+        payload = json.loads(r["result_json"])
+        for e in payload.get("experiences", []):
+            if e.get("experience_id") == experience_id:
+                used_by.append({"run_id": r["analysis_run_id"], "similarity": e.get("similarity"),
+                                "reason": e.get("reason"), "created_at": r["created_at"]})
+    item["retrieved_by"] = used_by
+    return item
+
+
+@router.get("/retrievals")
+def list_retrievals(
+    run_id: Optional[int] = None,
+    limit: int = Query(20, ge=1, le=100),
+    current_user: dict           = Depends(get_current_user),
+    conn: sqlite3.Connection     = Depends(get_db),
+):
+    """Kullanıcının analizlerine ait bellek geri çağırma kayıtları."""
+    params: list = [current_user["id"]]
+    where = "ar.user_id = ?"
+    if run_id is not None:
+        where += " AND mr.analysis_run_id = ?"
+        params.append(run_id)
+    rows = conn.execute(
+        f"""
+        SELECT mr.*, d.name AS dataset_name
+        FROM memory_retrievals mr
+        JOIN analysis_runs ar ON ar.id = mr.analysis_run_id
+        LEFT JOIN datasets d ON d.id = ar.dataset_id
+        WHERE {where} ORDER BY mr.id DESC LIMIT ?
+        """,
+        params + [limit],
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["hit"] = bool(item["hit"])
+        item["result"] = json.loads(item.pop("result_json"))
+        out.append(item)
+    return out
