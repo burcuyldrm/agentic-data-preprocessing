@@ -1,0 +1,53 @@
+{
+ "ab_identical": 100,
+ "same_result": {
+  "C": 49,
+  "D": 41
+ },
+ "no_effect_attempts": {
+  "C": 5,
+  "D": 22
+ },
+ "runs_with_no_effect": {
+  "C": 5,
+  "D": 21
+ },
+ "means": {
+  "C": {
+   "v1_no_effect": 0.1,
+   "v1_total": 3.78,
+   "v1_recount_total": 3.68,
+   "v2_total": 3.78,
+   "v1_to_best": 2.24,
+   "v1_recount_to_best": 2.24,
+   "v2_to_best": 2.26,
+   "v1_slots": 3.78,
+   "v2_slots": 3.78,
+   "v2_duplicate_rejections": 0.0
+  },
+  "D": {
+   "v1_no_effect": 0.44,
+   "v1_total": 3.86,
+   "v1_recount_total": 3.42,
+   "v2_total": 3.8,
+   "v1_to_best": 2.24,
+   "v1_recount_to_best": 2.08,
+   "v2_to_best": 2.42,
+   "v1_slots": 3.88,
+   "v2_slots": 4.1,
+   "v2_duplicate_rejections": 0.3
+  }
+ },
+ "c_minus_d": {
+  "v1_no_effect": -0.34,
+  "v1_total": -0.08,
+  "v1_recount_total": 0.26,
+  "v2_total": -0.02,
+  "v1_to_best": 0.0,
+  "v1_recount_to_best": 0.16,
+  "v2_to_best": -0.16,
+  "v1_slots": -0.1,
+  "v2_slots": -0.32,
+  "v2_duplicate_rejections": -0.3
+ }
+}

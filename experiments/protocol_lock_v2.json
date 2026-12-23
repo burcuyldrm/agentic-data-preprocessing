@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "sha256": "5401fad940e333bf84babb331bbef9de2d4342d6f9b45cefff34440a645ec914",
+      "locked_at_utc": "2026-12-23T19:57:28+00:00",
+      "reason": "V2-1.0: v1 sonuçları görüldükten sonra yapılan hata düzeltmesi; v2 kodu ile hiçbir koşu yapılmadan önce kilitlendi"
+    }
+  ]
+}
