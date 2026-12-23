@@ -114,4 +114,15 @@ class SessionExpiryTest extends TestCase
                 'password' => 'Parola tekrarı eşleşmiyor.',
             ]);
     }
+
+    public function test_password_limit_is_counted_in_bytes(): void
+    {
+        Http::fake(['backend.test/*' => Http::response(['detail' => 'kayıtlı'], 409)]);
+        $register = fn (string $password) => $this->post('/register', ['email' => 'a@b.com', 'password' => $password, 'password_confirmation' => $password]);
+
+        $register(str_repeat('ş', 37))->assertSessionHasErrors(['password' => 'Parola en fazla 72 bayt olabilir (ç, ğ, ı, ö, ş, ü gibi harfler 2 bayt sayılır).']);
+        Http::assertNothingSent();
+        $register(str_repeat('ş', 36))->assertSessionHasNoErrors();
+        Http::assertSentCount(1);
+    }
 }

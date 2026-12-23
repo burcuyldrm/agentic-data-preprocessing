@@ -68,7 +68,7 @@ class AuthController extends Controller
     {
         $request->validate([
             'email' => ['required', 'email'],
-            'password' => ['required', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'confirmed', $this->maxPasswordBytes(...)],
         ]);
 
         try {
@@ -95,6 +95,16 @@ class AuthController extends Controller
         $request->session()->regenerate();
 
         return redirect()->route('login')->with('success', 'Başarıyla çıkış yaptınız.');
+    }
+
+    /**
+     * bcrypt accepts at most 72 bytes; Turkish letters take two, so Laravel's max (characters) is not enough.
+     */
+    private function maxPasswordBytes(string $attribute, mixed $value, \Closure $fail): void
+    {
+        if (is_string($value) && strlen($value) > 72) {
+            $fail('Parola en fazla 72 bayt olabilir (ç, ğ, ı, ö, ş, ü gibi harfler 2 bayt sayılır).');
+        }
     }
 
     /**
