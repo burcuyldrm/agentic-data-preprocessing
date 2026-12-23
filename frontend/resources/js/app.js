@@ -81,7 +81,7 @@ window.adi = {
         if (!ts) {
             return '—';
         }
-        const d = new Date(ts.replace(' ', 'T') + (ts.endsWith('Z') ? '' : 'Z'));
+        const d = new Date(ts.replace(' ', 'T') + (/(Z|[+-]\d{2}:?\d{2})$/.test(ts) ? '' : 'Z'));
         return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('tr-TR');
     },
 
@@ -89,7 +89,7 @@ window.adi = {
         if (!ts) {
             return '—';
         }
-        const d = new Date(ts.replace(' ', 'T') + (ts.endsWith('Z') ? '' : 'Z'));
+        const d = new Date(ts.replace(' ', 'T') + (/(Z|[+-]\d{2}:?\d{2})$/.test(ts) ? '' : 'Z'));
         return Number.isNaN(d.getTime()) ? ts : d.toLocaleString('tr-TR');
     },
 

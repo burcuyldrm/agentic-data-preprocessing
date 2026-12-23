@@ -97,7 +97,7 @@
                     <td class="px-4 py-2.5 text-right font-mono text-xs">{{ isset($run['final_test_primary_score']) ? Labels::number($run['final_test_primary_score']) : '—' }}</td>
                     <td class="px-4 py-2.5 text-right text-xs">{{ $run['attempt_count'] }}</td>
                     <td class="px-4 py-2.5 text-xs">{{ $run['memory_hit'] === null ? '—' : ($run['memory_hit'] ? 'Bulundu' : 'Bulunamadı') }}</td>
-                    <td class="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap">{{ $run['started_at'] }}</td>
+                    <td class="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap"><x-local-time :value="$run['started_at'] ?? null" /></td>
                     <td class="px-4 py-2.5 text-right whitespace-nowrap">
                         @if(!empty($run['job_id']))<a href="{{ route('analysis.workspace', $run['job_id']) }}" class="text-xs text-gray-500 hover:underline mr-2">Akış</a>@endif
                         <a href="{{ route('analysis.report', $run['id']) }}" class="text-xs text-violet-600 hover:underline">Rapor →</a>

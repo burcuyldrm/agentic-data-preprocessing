@@ -146,7 +146,7 @@
             <div class="flex justify-between"><dt class="text-gray-500">Sonlanma</dt><dd class="text-right">{{ $run['termination_label'] ?? Labels::get(Labels::TERMINATION, $run['termination_reason'] ?? null) }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">LLM sağlayıcı çağrısı</dt><dd>{{ $report['total_provider_calls'] ?? '—' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Toplam süre</dt><dd>{{ isset($report['total_duration_seconds']) ? number_format($report['total_duration_seconds'], 1).' sn' : '—' }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">Başlangıç</dt><dd>{{ $run['started_at'] ?? '—' }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Başlangıç</dt><dd><x-local-time :value="$run['started_at'] ?? null" /></dd></div>
             @if($protocol)
             <div class="flex justify-between"><dt class="text-gray-500">Protokol</dt><dd class="font-mono text-[10px]">{{ $protocol['protocol_version'] ?? '' }}</dd></div>
             <div class="flex justify-between"><dt class="text-gray-500">Bölme</dt><dd>{{ $protocol['split'] ?? '—' }}, test %{{ isset($protocol['test_size']) ? (int) ($protocol['test_size'] * 100) : '—' }}</dd></div>
@@ -308,7 +308,26 @@
         </dl>
         @if(!empty($research['selection_rationale']))<p class="text-[11px] text-gray-600 mt-3">{{ $research['selection_rationale'] }}</p>@endif
         @else
-        <p class="text-xs text-gray-500">Kayıtlı veri seti veya yükleme ile başlatıldı (araştırma yapılmadı).</p>
+        @php
+            $sourceId = (string) ($run['source_dataset_id'] ?? '');
+            $origin = $sourceId === '' ? null : match ($run['dataset_source'] ?? null) {
+                'openml' => ['OpenML', 'https://www.openml.org/d/'.rawurlencode($sourceId)],
+                'uci' => ['UCI', 'https://archive.ics.uci.edu/dataset/'.rawurlencode($sourceId)],
+                default => null,
+            };
+        @endphp
+        @if($origin)
+        <dl class="text-xs space-y-1.5">
+            <div class="flex justify-between"><dt class="text-gray-500">Kaynak</dt><dd class="text-right">{{ $origin[0] }}:{{ $sourceId }}</dd></div>
+            <div class="flex justify-between"><dt class="text-gray-500">Lisans</dt><dd class="text-right">{{ 'Bu raporda kayıtlı değil; kaynak sayfasına bakın' }}</dd></div>
+        </dl>
+        <a href="{{ $origin[1] }}" target="_blank" rel="noopener noreferrer" class="text-xs text-violet-600 hover:underline mt-3 inline-block">Kaynak sayfası ↗</a>
+        <p class="text-[11px] text-gray-500 mt-3">Analiz, kayıtlı bir veri setiyle başlatıldı; bu iş içinde otomatik araştırma adımı çalışmadı.</p>
+        @elseif(($run['dataset_source'] ?? null) === 'upload')
+        <p class="text-xs text-gray-500">Kullanıcının yüklediği CSV dosyası. Lisans bilgisi yok.</p>
+        @else
+        <p class="text-xs text-gray-500">Analiz, kayıtlı bir veri setiyle başlatıldı. Kaynak ve lisans bilgisi yok.</p>
+        @endif
         @endif
     </div>
 </div>
@@ -318,7 +337,7 @@
     <summary class="text-sm font-semibold text-gray-900 cursor-pointer">Ajan olay günlüğü ({{ count($run['events']) }})</summary>
     <ul class="mt-3 text-[11px] space-y-1 max-h-96 overflow-y-auto">
         @foreach($run['events'] as $ev)
-        <li class="break-words"><span class="text-gray-500 font-mono">{{ $ev['timestamp'] }}</span> <span class="font-semibold">{{ $ev['agent'] }}</span> <span class="text-gray-400">{{ $ev['event_type'] }}</span> — {{ $ev['message'] }}</li>
+        <li class="break-words"><span class="text-gray-500 font-mono"><x-local-time :value="$ev['timestamp'] ?? null" /></span> <span class="font-semibold">{{ $ev['agent'] }}</span> <span class="text-gray-400">{{ $ev['event_type'] }}</span> — {{ $ev['message'] }}</li>
         @endforeach
     </ul>
 </details>

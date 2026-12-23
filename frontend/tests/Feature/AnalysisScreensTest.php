@@ -243,6 +243,41 @@ class AnalysisScreensTest extends TestCase
         $this->assertStringContainsString(',-0.5,', $csv);
     }
 
+    public function test_report_names_source_of_manually_selected_dataset(): void
+    {
+        Http::fake(['backend.test/analysis/runs/5' => Http::sequence()
+            ->push($this->runDetail(['dataset_source' => 'openml', 'source_dataset_id' => '53', 'research' => null]))
+            ->push($this->runDetail(['dataset_source' => 'upload', 'source_dataset_id' => null, 'research' => null]))]);
+
+        $this->get('/analysis/5/report')->assertOk()
+            ->assertSee('OpenML:53')->assertSee('href="https://www.openml.org/d/53"', false)
+            ->assertSee('kaynak sayfasına bakın')->assertDontSee('araştırma yapılmadı');
+        $this->get('/analysis/5/report')->assertOk()->assertSee('Kullanıcının yüklediği CSV dosyası.');
+    }
+
+    public function test_report_and_history_times_are_rendered_in_browser_time_zone(): void
+    {
+        Http::fake([
+            'backend.test/analysis/runs/5' => Http::response($this->runDetail()),
+            'backend.test/analysis/runs/stats*' => Http::response(['total' => 1]),
+            'backend.test/analysis/runs*' => Http::response([$this->runDetail()]),
+            'backend.test/analysis/jobs*' => Http::response([]),
+        ]);
+
+        foreach (['/analysis/5/report', '/analysis/history'] as $page) {
+            $this->get($page)->assertOk()
+                ->assertSee("adi.datetime('2026-12-20 10:00:00')", false)
+                ->assertSee('2026-12-20 10:00:00 UTC');
+        }
+    }
+
+    public function test_workspace_links_to_target_selection_when_target_is_missing(): void
+    {
+        $this->get('/analysis/job-1/workspace')->assertOk()
+            ->assertSee("job.termination_reason === 'target_missing' && job.dataset_id", false)
+            ->assertSee('Hedef sütunu seçip yeniden başlat');
+    }
+
     // ------------------------------------------------------------------ comparison and dashboard
 
     public function test_comparison_marks_missing_modes_and_empty_state(): void

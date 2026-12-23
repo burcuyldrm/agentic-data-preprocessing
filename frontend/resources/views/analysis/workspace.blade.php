@@ -86,6 +86,9 @@
                 <template x-if="job.status === 'failed' || job.status === 'interrupted'">
                     <div class="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 break-words" role="alert">
                         <span class="font-semibold" x-text="job.status === 'interrupted' ? 'İş yarıda kaldı:' : 'İş başarısız oldu:'"></span> <span x-text="job.error || 'Bilinmeyen hata'"></span>
+                        <template x-if="job.termination_reason === 'target_missing' && job.dataset_id">
+                            <a class="block mt-2 font-medium underline" :href="@js(route('analysis.create')) + '?dataset_id=' + Number(job.dataset_id)">Hedef sütunu seçip yeniden başlat →</a>
+                        </template>
                     </div>
                 </template>
             </div>

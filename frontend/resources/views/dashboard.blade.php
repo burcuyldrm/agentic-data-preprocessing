@@ -105,7 +105,7 @@
             <span class="px-2 py-0.5 rounded-full font-semibold whitespace-nowrap {{ ['queued' => 'bg-amber-100 text-amber-700', 'pending' => 'bg-amber-100 text-amber-700', 'running' => 'bg-violet-100 text-violet-700', 'completed' => 'bg-green-100 text-green-700'][$jobStatus] ?? 'bg-red-100 text-red-700' }}">{{ Labels::get(Labels::JOB_STATUS, $jobStatus) }}</span>
             <span class="text-gray-800 min-w-0 truncate">{{ $job['request']['query'] ?? ($job['request']['upload_name'] ?? 'Veri seti #'.($job['dataset_id'] ?? '?')) }}</span>
             <span class="text-gray-400">{{ $job['experiment_mode'] ?? '' }}</span>
-            <span class="text-gray-400 ml-auto whitespace-nowrap">{{ $job['created_at'] ?? $job['started_at'] ?? '' }}</span>
+            <span class="text-gray-400 ml-auto whitespace-nowrap"><x-local-time :value="$job['created_at'] ?? $job['started_at'] ?? null" /></span>
             <a href="{{ route('analysis.workspace', $job['job_id']) }}" class="text-violet-600 hover:underline whitespace-nowrap">Ajan akışı →</a>
         </li>
         @endforeach
