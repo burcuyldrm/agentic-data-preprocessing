@@ -40,6 +40,19 @@ def health():
     return {"status": "ok", "uptime_seconds": round(time.time() - _STARTED_AT, 1)}
 
 
+_COUNT_QUERIES = {
+    "datasets": "SELECT COUNT(*) FROM datasets d WHERE d.source IN ('openml', 'uci') OR EXISTS "
+                "(SELECT 1 FROM dataset_access da WHERE da.dataset_id = d.id AND da.user_id = :user_id)",
+    "analysis_runs": "SELECT COUNT(*) FROM analysis_runs WHERE user_id = :user_id",
+    "memory_experiences": "SELECT COUNT(*) FROM memory_experiences",
+    "memory_retrievals": "SELECT COUNT(*) FROM memory_retrievals mr "
+                         "JOIN analysis_runs ar ON ar.id = mr.analysis_run_id WHERE ar.user_id = :user_id",
+    "async_jobs": "SELECT COUNT(*) FROM async_jobs WHERE user_id = :user_id",
+    "workflow_events": "SELECT COUNT(*) FROM workflow_events we "
+                       "JOIN async_jobs aj ON aj.job_id = we.job_id WHERE aj.user_id = :user_id",
+}
+
+
 @router.get("/status")
 def system_status(
     current_user: dict       = Depends(get_current_user),
@@ -51,10 +64,13 @@ def system_status(
     db_ok = True
     counts = {}
     try:
-        for table in ("datasets", "analysis_runs", "memory_experiences", "memory_retrievals",
-                      "async_jobs", "workflow_events", "users"):
-            counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        running = conn.execute("SELECT COUNT(*) FROM async_jobs WHERE status = 'running'").fetchone()[0]
+        # Sayılar kullanıcının görebildiği kayıtlardır; memory_experiences ortak bilgi tabanıdır.
+        for table, query in _COUNT_QUERIES.items():
+            counts[table] = conn.execute(query, {"user_id": current_user["id"]}).fetchone()[0]
+        running = conn.execute(
+            "SELECT COUNT(*) FROM async_jobs WHERE status = 'running' AND user_id = ?",
+            (current_user["id"],),
+        ).fetchone()[0]
         journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
     except Exception:
         db_ok, running, journal = False, None, None
@@ -67,9 +83,9 @@ def system_status(
                      "journal_mode": journal, "row_counts": counts},
         "llm": {
             "provider": provider,
-            "model": os.getenv("LLM_MODEL") if provider != "stub" else None,
+            "model": os.getenv("LLM_MODEL") if provider in ("openai", "gemini") else None,
             "api_key_configured": bool(os.getenv("LLM_API_KEY")),
-            "fallback_enabled": os.getenv("LLM_FALLBACK_ENABLED", "false").lower() in ("1", "true", "yes"),
+            "fallback_enabled": os.getenv("LLM_FALLBACK_ENABLED", "true").lower() in ("1", "true", "yes"),
             "timeout_seconds": os.getenv("LLM_TIMEOUT_SECONDS", "30.0"),
             "max_retries": os.getenv("LLM_MAX_RETRIES", "2"),
             "sdk_automatic_retries": "disabled (HttpRetryOptions attempts=1 / max_retries=0)",

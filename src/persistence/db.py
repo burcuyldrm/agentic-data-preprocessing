@@ -4,6 +4,7 @@ SQLite bağlantı yönetimi ve veritabanı başlatma.
 Hiçbir domain modülüne bağımlı değildir; yalnızca standart kütüphane kullanır.
 """
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,36 +16,65 @@ _SCHEMA_PATH = (
 _SYSTEM_USER_ID = 1
 _SYSTEM_USER_EMAIL = "system@local"
 
+# PRAGMA user_version: dataset_access geriye dönük doldurması yapıldı.
+_ACCESS_SCHEMA_VERSION = 1
+
+
+_COLUMN_MIGRATIONS = [
+    # AI-03: LLM bütçe sütunları
+    ("analysis_runs",    "max_llm_calls",        "INTEGER NOT NULL DEFAULT 15"),
+    ("analysis_reports", "total_provider_calls", "INTEGER NOT NULL DEFAULT 0"),
+    ("analysis_reports", "termination_reason",   "TEXT"),
+    # Workflow / ajan entegrasyonu (demo hazırlığı) — mevcut veriler korunur.
+    ("evaluation_attempts", "decision_source",   "TEXT"),
+    ("evaluation_attempts", "rationale",         "TEXT"),
+    ("evaluation_attempts", "feedback_json",     "TEXT"),
+    ("evaluation_attempts", "metrics_json",      "TEXT"),
+    ("analysis_runs",    "job_id",               "TEXT"),
+    ("analysis_runs",    "target_column",        "TEXT"),
+    ("analysis_runs",    "task_type",            "TEXT"),
+    ("analysis_runs",    "extended_profile",     "TEXT"),
+    ("analysis_runs",    "llm_mode",             "TEXT"),
+    ("analysis_runs",    "protocol_json",        "TEXT"),
+    ("analysis_runs",    "termination_reason",   "TEXT"),
+    ("datasets",         "default_target",       "TEXT"),
+]
+
+# Birleşik iş akışı alanları (async_jobs genişletmesi).
+_JOB_COLUMNS = [
+    ("job_type",       "TEXT NOT NULL DEFAULT 'analysis'"),
+    ("current_agent",  "TEXT"),
+    ("experiment_mode", "TEXT"),
+    ("dataset_id",     "INTEGER"),
+    ("request_json",   "TEXT"),
+    ("research_json",  "TEXT"),
+    ("result_json",    "TEXT"),
+    ("llm_calls_used", "INTEGER NOT NULL DEFAULT 0"),
+    ("attempt_count",  "INTEGER NOT NULL DEFAULT 0"),
+    ("updated_at",     "TEXT"),
+]
+
+
+def _missing_columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    """Şemada olması gereken ancak veritabanında bulunmayan sütunlar."""
+    wanted = _COLUMN_MIGRATIONS + [("async_jobs", c, d) for c, d in _JOB_COLUMNS]
+    existing = {
+        table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for table in {w[0] for w in wanted}
+    }
+    return [w for w in wanted if w[1] not in existing[w[0]]]
+
 
 def _run_migrations(conn: sqlite3.Connection) -> None:
     """
     Mevcut veritabanına gerekli sütunları ekler (backward compat).
     PRAGMA table_info ile varlık kontrolü yapar; yoksa ALTER TABLE uygular.
+    Eşzamanlı ilk açılışlarda sütun iki kez eklenmesin diye yazma kilidi alınır.
     """
-    column_migrations = [
-        # AI-03: LLM bütçe sütunları
-        ("analysis_runs",    "max_llm_calls",        "INTEGER NOT NULL DEFAULT 15"),
-        ("analysis_reports", "total_provider_calls", "INTEGER NOT NULL DEFAULT 0"),
-        ("analysis_reports", "termination_reason",   "TEXT"),
-        # Workflow / ajan entegrasyonu (demo hazırlığı) — mevcut veriler korunur.
-        ("evaluation_attempts", "decision_source",   "TEXT"),
-        ("evaluation_attempts", "rationale",         "TEXT"),
-        ("evaluation_attempts", "feedback_json",     "TEXT"),
-        ("evaluation_attempts", "metrics_json",      "TEXT"),
-        ("analysis_runs",    "job_id",               "TEXT"),
-        ("analysis_runs",    "target_column",        "TEXT"),
-        ("analysis_runs",    "task_type",            "TEXT"),
-        ("analysis_runs",    "extended_profile",     "TEXT"),
-        ("analysis_runs",    "llm_mode",             "TEXT"),
-        ("analysis_runs",    "protocol_json",        "TEXT"),
-        ("analysis_runs",    "termination_reason",   "TEXT"),
-        ("datasets",         "default_target",       "TEXT"),
-    ]
-    for table, column, definition in column_migrations:
-        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-        if column not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    if not _missing_columns(conn):
+        return
 
+    conn.execute("BEGIN IMMEDIATE")
     # BE-02: async_jobs tablosu — schema.sql'de CREATE IF NOT EXISTS ile yönetilir.
     # Eski veritabanları için tablo yoksa elle oluştur.
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -68,25 +98,63 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_status ON async_jobs (status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_async_jobs_run    ON async_jobs (run_id)")
 
-    # Birleşik iş akışı alanları (async_jobs genişletmesi).
-    job_columns = [
-        ("job_type",       "TEXT NOT NULL DEFAULT 'analysis'"),
-        ("current_agent",  "TEXT"),
-        ("experiment_mode", "TEXT"),
-        ("dataset_id",     "INTEGER"),
-        ("request_json",   "TEXT"),
-        ("research_json",  "TEXT"),
-        ("result_json",    "TEXT"),
-        ("llm_calls_used", "INTEGER NOT NULL DEFAULT 0"),
-        ("attempt_count",  "INTEGER NOT NULL DEFAULT 0"),
-        ("updated_at",     "TEXT"),
-    ]
-    existing = {row[1] for row in conn.execute("PRAGMA table_info(async_jobs)")}
-    for column, definition in job_columns:
-        if column not in existing:
-            conn.execute(f"ALTER TABLE async_jobs ADD COLUMN {column} {definition}")
+    for table, column, definition in _missing_columns(conn):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     conn.commit()
+
+
+def _backfill_dataset_access(conn: sqlite3.Connection) -> None:
+    """
+    Eski yüklemelerin erişim kayıtlarını BİR KEZ doldurur (user_version 0 → 1).
+
+    Erişim analysis_runs.user_id ve async_jobs.user_id üzerinden belirlenir.
+    Hiçbir çalıştırması olmayan yüklemelerin sahibi bilinemez; kapalı kalırlar.
+    Hiçbir satır silinmez veya değiştirilmez.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= _ACCESS_SCHEMA_VERSION:
+        return
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Kilidi beklerken başka bir bağlantı tamamlamış olabilir.
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= _ACCESS_SCHEMA_VERSION:
+            conn.rollback()
+            return
+        upload_names: dict[tuple, str] = {}
+        for job in conn.execute(
+            "SELECT dataset_id, user_id, request_json FROM async_jobs "
+            "WHERE job_type = 'upload_analysis' AND dataset_id IS NOT NULL ORDER BY created_at"
+        ):
+            try:
+                name = json.loads(job[2] or "{}").get("upload_name")
+            except (json.JSONDecodeError, AttributeError):
+                name = None
+            if name:
+                upload_names.setdefault((job[0], job[1]), name)
+        rows = conn.execute(
+            """
+            SELECT d.id, x.user_id, d.name, MIN(x.used_at)
+            FROM (
+                SELECT dataset_id, user_id, started_at AS used_at FROM analysis_runs
+                UNION ALL
+                SELECT dataset_id, user_id, created_at FROM async_jobs WHERE dataset_id IS NOT NULL
+            ) x
+            JOIN datasets d ON d.id = x.dataset_id
+            WHERE d.source NOT IN ('openml', 'uci')
+            GROUP BY d.id, x.user_id
+            """
+        ).fetchall()
+        conn.executemany(
+            "INSERT OR IGNORE INTO dataset_access (dataset_id, user_id, display_name, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            [(r[0], r[1], upload_names.get((r[0], r[1]), r[2]), r[3]) for r in rows],
+        )
+        conn.execute(f"PRAGMA user_version = {_ACCESS_SCHEMA_VERSION}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
@@ -112,6 +180,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
 
     # Mevcut veritabanlarına AI-03 sütunlarını ekle.
     _run_migrations(conn)
+    _backfill_dataset_access(conn)
 
     # FR-01 tamamlanana kadar sistem kullanıcısını hazır tut.
     conn.execute(

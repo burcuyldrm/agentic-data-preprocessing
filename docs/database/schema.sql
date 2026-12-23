@@ -56,6 +56,25 @@ CREATE INDEX IF NOT EXISTS idx_datasets_hash   ON datasets (file_hash);
 
 
 -- =============================================================
+-- TABLO: dataset_access
+-- Amaç: Yüklenen veri setlerine erişimi olan kullanıcılar.
+--       file_hash UNIQUE olduğundan aynı içeriği yükleyenler
+--       aynı datasets satırını paylaşır; sahiplik burada tutulur.
+--       display_name kullanıcının kendi dosya adıdır.
+-- Not:  openml/uci kaynaklı veri setleri kayıt gerektirmez.
+-- =============================================================
+CREATE TABLE IF NOT EXISTS dataset_access (
+    dataset_id   INTEGER NOT NULL REFERENCES datasets (id),
+    user_id      INTEGER NOT NULL REFERENCES users    (id),
+    display_name TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (dataset_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dataset_access_user ON dataset_access (user_id);
+
+
+-- =============================================================
 -- TABLO: dataset_profiles
 -- Amaç: Veri setinin kalıcı profil bilgisi. Profil, ilk
 --       analizde eğitim verisi üzerinde hesaplanır ve veri
@@ -292,12 +311,6 @@ CREATE INDEX IF NOT EXISTS idx_reports_run ON analysis_reports (analysis_run_id)
 
 
 -- =============================================================
--- VIEW: v_strategy_performance
--- Amaç: Deneyim belleği ile strateji detaylarını birleştirir.
---       Benzer profil için strateji önerisinde hızlı sorgulama
---       sağlar.
--- =============================================================
--- =============================================================
 -- TABLO: async_jobs
 -- Amaç: Asenkron analiz işlerinin kalıcı kaydı (BE-02).
 --       Sunucu yeniden başlatıldığında iş kayıtları korunur.
@@ -406,6 +419,9 @@ CREATE INDEX IF NOT EXISTS idx_memret_run ON memory_retrievals (analysis_run_id)
 
 -- =============================================================
 -- VIEW: v_strategy_performance
+-- Amaç: Deneyim belleği ile strateji detaylarını birleştirir.
+--       Benzer profil için strateji önerisinde hızlı sorgulama
+--       sağlar.
 -- =============================================================
 CREATE VIEW IF NOT EXISTS v_strategy_performance AS
 SELECT

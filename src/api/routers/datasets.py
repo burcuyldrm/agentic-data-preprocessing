@@ -8,9 +8,9 @@ GET /datasets/{id}/preview — Sütunlar, türler, önerilen hedef ve sınırlı
 GET /datasets/{id}/profile/full — Tüm veri üzerinde genişletilmiş deterministik profil.
 POST /datasets/upload       — CSV yükler, doğrular ve kaydeder.
 
-Not (veri paylaşım politikası): Veri setleri kullanıcılar arasında paylaşılan
-açık/araştırma veri setleri olarak ele alınır; analiz çalıştırmaları, işler
-ve raporlar ise kullanıcıya özeldir.
+Not (veri paylaşım politikası): OpenML/UCI kaynaklı veri setleri herkese
+açıktır. Yüklenen CSV'ler yalnızca erişim kaydı olan kullanıcıya açıktır
+(src/datasets/access.py); erişim yoksa var olmayan kayıtla aynı 404 döner.
 """
 
 from __future__ import annotations
@@ -25,6 +25,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from pydantic import BaseModel
 
 from src.api.dependencies import get_current_user, get_db
+from src.datasets.access import (
+    ACCESS_JOIN_SQL,
+    ACCESSIBLE_SQL,
+    VISIBLE_NAME_SQL,
+    can_access_dataset,
+    grant_dataset_access,
+)
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -48,6 +55,11 @@ class DatasetSummary(BaseModel):
     analysis_count:    int = 0
 
 
+class DatasetUploadResponse(DatasetSummary):
+    # Yalnızca kullanıcının zaten erişebildiği aynı içerik için True olur.
+    duplicate: bool = False
+
+
 class DatasetProfile(BaseModel):
     dataset_id:               int
     numeric_column_count:     int
@@ -68,6 +80,37 @@ class DatasetProfile(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Erişim denetimli okuma
+# ---------------------------------------------------------------------------
+
+# Ad ve tarih kullanıcıya özeldir: aynı içeriği yükleyen ikinci kullanıcı,
+# ilk yükleyenin dosya adını veya yükleme zamanını görmez.
+_DATASET_SELECT = f"""
+    SELECT d.id, {VISIBLE_NAME_SQL} AS name, d.source, d.row_count, d.column_count,
+           d.file_size_bytes, d.download_status,
+           CASE WHEN d.source IN ('openml', 'uci') THEN d.created_at
+                ELSE da.created_at END AS visible_created_at,
+           d.source_dataset_id, d.default_target, d.file_path,
+           (SELECT COUNT(*) FROM analysis_runs ar
+             WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
+    FROM datasets d {ACCESS_JOIN_SQL}
+    WHERE {ACCESSIBLE_SQL}
+"""
+
+
+def _get_accessible_dataset(conn: sqlite3.Connection, user_id: int, dataset_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        _DATASET_SELECT + " AND d.id = ?", (user_id, user_id, dataset_id)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Veri seti bulunamadı: id={dataset_id}",
+        )
+    return row
+
+
+# ---------------------------------------------------------------------------
 # Endpoint'ler
 # ---------------------------------------------------------------------------
 
@@ -79,23 +122,12 @@ def list_datasets(
     conn: sqlite3.Connection     = Depends(get_db),
 ):
     """
-    Sistemdeki tüm veri setlerini listeler (en yeni önce).
-    Veri setleri kullanıcılar arasında paylaşımlıdır;
-    kendi çalıştırmalarının veri setlerini görmek için
-    `GET /analysis/runs` ile filtreleme yapılabilir.
+    Kullanıcının erişebildiği veri setlerini listeler (en yeni önce):
+    açık kaynaklı (OpenML/UCI) veri setleri ve kendi yüklemeleri.
     """
     rows = conn.execute(
-        """
-        SELECT d.id, d.name, d.source, d.row_count, d.column_count,
-               d.file_size_bytes, d.download_status, d.created_at,
-               d.source_dataset_id, d.default_target, d.file_path,
-               (SELECT COUNT(*) FROM analysis_runs ar
-                 WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
-        FROM datasets d
-        ORDER BY d.created_at DESC, d.id DESC
-        LIMIT ? OFFSET ?
-        """,
-        (current_user["id"], limit, offset),
+        _DATASET_SELECT + " ORDER BY visible_created_at DESC, d.id DESC LIMIT ? OFFSET ?",
+        (current_user["id"], current_user["id"], limit, offset),
     ).fetchall()
 
     return [_summary(r) for r in rows]
@@ -103,7 +135,6 @@ def list_datasets(
 
 def _summary(r) -> DatasetSummary:
     from src.workflow.runner import resolve_dataset_path
-    keys = r.keys()
     return DatasetSummary(
         id=r["id"],
         name=r["name"],
@@ -112,39 +143,41 @@ def _summary(r) -> DatasetSummary:
         column_count=r["column_count"],
         file_size_bytes=r["file_size_bytes"],
         download_status=r["download_status"],
-        created_at=r["created_at"],
-        source_dataset_id=r["source_dataset_id"] if "source_dataset_id" in keys else None,
-        default_target=r["default_target"] if "default_target" in keys else None,
-        file_available=os.path.isfile(resolve_dataset_path(r["file_path"])) if "file_path" in keys else True,
-        analysis_count=r["analysis_count"] if "analysis_count" in keys else 0,
+        created_at=r["visible_created_at"],
+        source_dataset_id=r["source_dataset_id"],
+        default_target=r["default_target"],
+        file_available=os.path.isfile(resolve_dataset_path(r["file_path"])),
+        analysis_count=r["analysis_count"],
     )
 
 
-def _load_dataset_frame(conn: sqlite3.Connection, dataset_id: int):
+def _load_dataset_frame(conn: sqlite3.Connection, user_id: int, dataset_id: int):
     import pandas as pd
     from src.workflow.runner import resolve_dataset_path
-    row = conn.execute(
-        "SELECT id, name, file_path, default_target FROM datasets WHERE id = ?", (dataset_id,)
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Veri seti bulunamadı: id={dataset_id}")
+    row = _get_accessible_dataset(conn, user_id, dataset_id)
     path = resolve_dataset_path(row["file_path"])
     if not os.path.isfile(path):
         raise HTTPException(status_code=410, detail="Veri seti dosyası artık mevcut değil (geçici dosya).")
     try:
         df = pd.read_csv(path)
-    except Exception as exc:
+    except ValueError as exc:  # ParserError, EmptyDataError, UnicodeDecodeError
         raise HTTPException(status_code=422, detail=f"CSV okunamadı: {exc}")
     return row, df
 
 
-@router.post("/upload", response_model=DatasetSummary, status_code=status.HTTP_201_CREATED)
+@router.post("/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_201_CREATED)
 def upload_dataset(
     file: UploadFile = File(...),
     current_user: dict       = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    """CSV dosyasını kalıcı olarak saklar, yapısal doğrulamadan geçirir ve kaydeder."""
+    """
+    CSV dosyasını kalıcı olarak saklar, yapısal doğrulamadan geçirir ve kaydeder.
+
+    Aynı içerik daha önce kaydedilmişse ve kullanıcı ona zaten erişebiliyorsa
+    `duplicate: true` döner. Erişimi yoksa bildirilmez: başka bir kullanıcının
+    aynı dosyayı yüklediği anlaşılmamalıdır.
+    """
     from src.agents.validator import ValidationError, validate_csv
     from src.api.routers.analysis import persist_upload
     from src.datasets.repository import save_dataset
@@ -154,15 +187,16 @@ def upload_dataset(
         df = validate_csv(path)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=f"CSV doğrulama hatası: {exc}")
+    existing = conn.execute("SELECT id FROM datasets WHERE file_hash = ?", (digest,)).fetchone()
+    duplicate = existing is not None and can_access_dataset(conn, current_user["id"], existing["id"])
     dataset_id = save_dataset(conn, {
         "source": "upload", "name": original, "file_path": path, "file_hash": digest,
         "row_count": len(df), "column_count": len(df.columns),
         "file_size_bytes": os.path.getsize(path), "download_status": "ready",
     })
-    row = conn.execute(
-        "SELECT *, 0 AS analysis_count FROM datasets WHERE id = ?", (dataset_id,)
-    ).fetchone()
-    return _summary(row)
+    grant_dataset_access(conn, current_user["id"], dataset_id, original)
+    summary = _summary(_get_accessible_dataset(conn, current_user["id"], dataset_id))
+    return DatasetUploadResponse(**summary.model_dump(), duplicate=duplicate)
 
 
 @router.get("/{dataset_id}/preview")
@@ -175,7 +209,7 @@ def preview_dataset(
     Sütun adları/türleri, eksik oranları, önerilen hedef ve en fazla 10 satır
     önizleme (uzun değerler kısaltılır). Hedef seçimi ve Veri Profili ekranı için.
     """
-    row, df = _load_dataset_frame(conn, dataset_id)
+    row, df = _load_dataset_frame(conn, current_user["id"], dataset_id)
     from src.profiling.extended import _preview
     columns = []
     n = max(len(df), 1)
@@ -225,7 +259,7 @@ def full_profile(
     from src.agents.analysis_agent import AnalysisAgent, AnalysisError
     from src.profiling.extended import build_extended_profile
 
-    row, df = _load_dataset_frame(conn, dataset_id)
+    row, df = _load_dataset_frame(conn, current_user["id"], dataset_id)
     target = target or row["default_target"]
     if not target:
         raise HTTPException(status_code=422, detail="Hedef sütun belirtilmeli (target).")
@@ -249,23 +283,7 @@ def get_dataset(
     Tek veri seti meta verisini döndürür.
     Bulunamazsa HTTP 404 döner.
     """
-    row = conn.execute(
-        """
-        SELECT d.*, (SELECT COUNT(*) FROM analysis_runs ar
-                      WHERE ar.dataset_id = d.id AND ar.user_id = ?) AS analysis_count
-        FROM datasets d
-        WHERE d.id = ?
-        """,
-        (current_user["id"], dataset_id),
-    ).fetchone()
-
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Veri seti bulunamadı: id={dataset_id}",
-        )
-
-    return _summary(row)
+    return _summary(_get_accessible_dataset(conn, current_user["id"], dataset_id))
 
 
 def _parse_json_field(value: Optional[str]) -> Optional[dict]:
@@ -287,6 +305,7 @@ def get_dataset_profile(
     Veri setinin profil istatistiklerini döndürür.
     Profil henüz oluşturulmamışsa HTTP 404 döner.
     """
+    _get_accessible_dataset(conn, current_user["id"], dataset_id)
     row = conn.execute(
         """
         SELECT
