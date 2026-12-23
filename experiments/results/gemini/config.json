@@ -1,0 +1,64 @@
+{
+  "client": "gemini",
+  "smoke": false,
+  "protocol_sha256": "202f0ea628daf7646352ed930a12dce441e58583f7d33e5a93545780194a3750",
+  "manifest_sha256": "269e8025314f775e7f17e9191c07d556ea3a24999f75d568f450a0c1681a9ea7",
+  "src_sha256": "0a2e91a1528dbd4abc551ba291601ef63fe6bff928aee115fd41c954b4cfa1fc",
+  "src_file": "/private/tmp/claude-501/s/073965262566/scratchpad/w5/src/llm_client.py",
+  "gemini": {
+    "model": "gemini-3.5-flash-lite",
+    "temperature": 0.0,
+    "max_retries": 4,
+    "fallback_enabled": false,
+    "cache_enabled": false,
+    "price_in": 0.3,
+    "price_out": 2.5,
+    "addendum_sha256": "99e55bd87add25786f6f1b55390f178c7acc101a96df9dd299d9ec6c3d6b310b"
+  },
+  "packages": {
+    "numpy": "2.5.4",
+    "pandas": "3.1.1",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1",
+    "google-genai": "3.9.0"
+  },
+  "python": "3.12.2",
+  "limits": {
+    "max_attempts": 5,
+    "max_consecutive_no_improvement": 2,
+    "time_limit_seconds": 600.0,
+    "max_llm_calls": 15,
+    "cv_splits": 5
+  },
+  "planned": {
+    "datasets": [
+      "colic",
+      "eucalyptus",
+      "vehicle",
+      "sick",
+      "adult",
+      "auto_mpg",
+      "student_performance",
+      "abalone",
+      "bike_sharing",
+      "california_housing"
+    ],
+    "seeds": [
+      42,
+      123,
+      456,
+      789,
+      2024
+    ],
+    "modes": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ]
+  },
+  "platform": "macOS-26.5.2-x86_64-i386-64bit",
+  "git_sha": null,
+  "git_dirty": false,
+  "created_at_utc": "2026-12-23T20:22:28+00:00"
+}

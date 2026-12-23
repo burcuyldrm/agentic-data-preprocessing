@@ -30,5 +30,6 @@ python -m experiments.analyze experiments/results/rule_based
 |---|---|
 | `rule_based` (v1, birincil) | `e7c6e24` |
 | `rule_based_v2` (hata düzeltmesi) | `68e7443` |
+| `gemini` | `68e7443`, yalnızca `src/llm_client.py` `eacd2b2` sürümünden |
 
 Tanı analizi v1 kodunu ister: `git archive e7c6e24 src docs/database | tar -x -C <klasör>` ve `DENEY_KOD_KOKU=<klasör>`.
